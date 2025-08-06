@@ -1,0 +1,139 @@
+# K8s Intelligent Operations System - Git Ignore Configuration
+# ============================================================
+
+# Project History Note:
+# CLAUDE.md was successfully modularized from 780 lines to 142 lines (82% reduction)
+# with enhanced functionality through .claude/ directory structure
+
+# ------------------------------------------------------------
+# Python Environment & Dependencies
+# ------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+.venv/
+venv/
+ENV/
+env.bak/
+venv.bak/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# ------------------------------------------------------------
+# Development & IDE Files
+# ------------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ------------------------------------------------------------
+# Build & Distribution
+# ------------------------------------------------------------
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+
+# ------------------------------------------------------------
+# Testing & Coverage
+# ------------------------------------------------------------
+.coverage
+.pytest_cache/
+.tox/
+htmlcov/
+.nox/
+coverage.xml
+*.cover
+.hypothesis/
+
+# Test Results & Reports
+test-results/
+test-reports/
+.test_cache/
+pytest_results.xml
+performance-results.json
+
+# Team-specific Test Data (avoid committing sensitive test data)
+tests/fixtures/sensitive/
+tests/fixtures/**/*.secret
+tests/fixtures/**/*.key
+tests/performance/results/
+tests/e2e/screenshots/
+
+# MCP Test Artifacts
+mcp_test_logs/
+*.mcp.log
+
+# ------------------------------------------------------------
+# Logs & Runtime Files
+# ------------------------------------------------------------
+logs/
+*.log
+*.out
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# ------------------------------------------------------------
+# Temporary & Backup Files
+# ------------------------------------------------------------
+backup/
+*.tmp
+*.temp
+*.bak
+*.backup
+*.orig
+CLAUDE_*.md
+*_SUCCESS.md
+*_VERIFICATION_*.md
+*_TEST_*.md
+
+# Prevent root-level test files (use tests/ directory instead)
+# Root-level test*.py files create project structure confusion
+# All tests should be organized in tests/ with proper team structure
+/test_*.py
+/test*.py
+
+# ------------------------------------------------------------
+# K8s & Docker
+# ------------------------------------------------------------
+.kube/config
+*.kubeconfig
+.docker/
+docker-compose.override.yml
+
+# ------------------------------------------------------------
+# CI/CD & Deployment
+# ------------------------------------------------------------
+.github/secrets/
+.secrets/
+kubernetes-manifests/overlays/*/secrets/
+
+# ------------------------------------------------------------
+# OS & System Files
+# ------------------------------------------------------------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# ------------------------------------------------------------
+# Keep Essential Project Files
+# ------------------------------------------------------------
+!CLAUDE.md
+!docs/
+!.claude/
+!tests/

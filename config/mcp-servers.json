@@ -1,0 +1,54 @@
+{
+  "kubernetes-mcp-server": {
+    "command": "/Users/tw.kim/.nvm/versions/node/v22.14.0/bin/node",
+    "args": ["/Users/tw.kim/Documents/AGA/test/k8s-agents-series/third-party/mcp-server-kubernetes/dist/index.js"],
+    "env": {
+      "KUBECONFIG": "/Users/tw.kim/.kube/config"
+    },
+    "description": "Kubernetes MCP server for cluster operations (v2.7.0 - security fixed)",
+    "version": "2.7.0",
+    "security_status": "vulnerabilities_fixed"
+  },
+  "kom-mcp-server": {
+    "command": "./third-party/kom/kom/main",
+    "args": [],
+    "env": {
+      "KUBECONFIG": "/Users/tw.kim/.kube/config",
+      "KOM_MCP_PORT": "9096"
+    },
+    "port": 9096,
+    "mode": "stdio",
+    "description": "Go-based kom MCP server with 50 built-in DevOps tools",
+    "version": "0.0.1",
+    "official_support": true,
+    "repository": "https://github.com/weibaohui/kom",
+    "mcp_registry": "https://mcpservers.org/servers/weibaohui/kom"
+  },
+  "kubescape-mcp-server": {
+    "command": "./third-party/kubescope_mcp/kubescape-mcp-server/kubescape-mcp-server",
+    "args": [],
+    "env": {
+      "KUBECONFIG": "/Users/tw.kim/.kube/config"
+    },
+    "mode": "stdio",
+    "description": "Kubescape MCP server for comprehensive K8s security scanning and compliance",
+    "version": "1.0.0",
+    "official_support": false,
+    "repository": "https://github.com/kubescape/kubescape",
+    "features": [
+      "security_scanning",
+      "compliance_checking", 
+      "vulnerability_assessment",
+      "framework_support"
+    ],
+    "frameworks": ["nsa", "mitre", "cis", "pci-dss"],
+    "tools": ["scan_security", "check_compliance", "scan_vulnerabilities"],
+    "implementation_status": "complete",
+    "scan_capabilities": {
+      "targets": ["cluster", "namespace", "workload"],
+      "async_support": true,
+      "large_cluster_optimized": true,
+      "timeout_seconds": 300
+    }
+  }
+}

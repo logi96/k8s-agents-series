@@ -1,0 +1,313 @@
+[project]
+name = "k8s-intelligent-ops"
+version = "0.2.0"
+description = "AI-powered Kubernetes cluster automation with natural language interface - Developer Experience Optimized"
+authors = [
+    {name = "TeamA Operations", email = "team-a@k8s-ops.dev"},
+    {name = "TeamB Security", email = "team-b@k8s-ops.dev"},
+    {name = "TeamC Deployment", email = "team-c@k8s-ops.dev"}
+]
+requires-python = ">=3.11"
+dependencies = [
+    # Web Framework & API
+    "fastapi>=0.104.0",
+    "uvicorn[standard]>=0.24.0",
+    # CLI Interface & UI
+    "rich>=13.0.0",
+    "typer>=0.9.0",
+    "click>=8.1.0",
+    # System Monitoring & Metrics
+    "psutil>=5.9.0",
+    "prometheus-client>=0.19.0",
+    # Logging & Monitoring
+    "structlog>=23.2.0",
+    # HTTP Client & WebSocket
+    "httpx>=0.25.0",
+    "websockets>=12.0",
+    # MCP Integration
+    "mcp>=1.0.0",
+    # Kubernetes Client
+    "kubernetes>=28.1.0",
+    # Data Processing & Validation
+    "pydantic>=2.5.0",
+    "pydantic-settings>=2.1.0",
+    # Async Support
+    "aioredis>=2.0.0",
+    "aiohttp>=3.12.15",
+    # Testing (needed for CLI functionality)
+    "pytest>=8.4.1",
+    "pytest-asyncio>=0.23.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    # Testing Framework
+    "pytest>=8.4.1",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=4.1.0",
+    "pytest-mock>=3.12.0",
+    "pytest-xdist>=3.5.0",  # Parallel testing
+    
+    # Code Quality
+    "black>=24.0.0",
+    "ruff>=0.1.9",
+    "mypy>=1.8.0",
+    
+    # Development Tools
+    "pre-commit>=3.6.0",
+    "ipython>=8.18.0",  # Better REPL
+    "jupyter>=1.0.0",   # Notebook development
+    
+    # Documentation
+    "mkdocs>=1.5.0",
+    "mkdocs-material>=9.4.0",
+    
+    # Performance & Profiling
+    "py-spy>=0.3.14",   # Profiling
+    "memory-profiler>=0.61.0",  # Memory profiling
+    
+    # Additional CLI tools
+    "click-completion>=0.5.2",
+    
+    # API Testing
+    "httpx[cli]>=0.25.0",
+    "requests>=2.31.0"
+]
+
+[project.scripts]
+k8s-ops = "interfaces.cli.main:main"
+k8s-ops-api = "interfaces.api.main:start_server"
+
+[build-system]
+requires = ["hatchling>=1.21.0"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"
+python_classes = "Test*"
+python_functions = "test_*"
+addopts = [
+    "--cov=agents",
+    "--cov=interfaces", 
+    "--cov=mcp_wrappers",
+    "--cov-report=term-missing",
+    "--cov-report=html:htmlcov",
+    "--cov-fail-under=80",
+    "--strict-markers",
+    "--strict-config",
+    "--verbose"
+]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "integration: marks tests as integration tests",
+    "unit: marks tests as unit tests",
+    "cli: marks tests for CLI functionality",
+    "api: marks tests for API functionality"
+]
+
+[tool.black]
+line-length = 88
+target-version = ['py311']
+include = '\.pyi?$'
+extend-exclude = '''
+/(
+  # directories
+  \.eggs
+  | \.git
+  | \.hg
+  | \.mypy_cache
+  | \.tox
+  | \.venv
+  | build
+  | dist
+)/
+'''
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+exclude = [
+    "docs/sample/**",
+    ".venv",
+    "build",
+    "dist",
+    ".eggs",
+    "__pycache__",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "N",    # pep8-naming
+    "D",    # pydocstyle
+    "UP",   # pyupgrade
+    "S",    # bandit security
+    "B",    # flake8-bugbear
+    "A",    # flake8-builtins
+    "COM",  # flake8-commas
+    "C4",   # flake8-comprehensions
+    "DTZ",  # flake8-datetimez
+    "EM",   # flake8-errmsg
+    "ISC",  # flake8-implicit-str-concat
+    "G",    # flake8-logging-format
+    "PIE",  # flake8-pie
+    "T20",  # flake8-print
+    "PT",   # flake8-pytest-style
+    "Q",    # flake8-quotes
+    "RET",  # flake8-return
+    "SIM",  # flake8-simplify
+    "TID",  # flake8-tidy-imports
+    "TCH",  # flake8-type-checking
+    "ARG",  # flake8-unused-arguments
+    "PTH",  # flake8-use-pathlib
+    "PD",   # pandas-vet
+    "PL",   # pylint
+    "TRY",  # tryceratops
+    "NPY",  # numpy
+    "PERF", # perflint
+    "RUF",  # ruff-specific
+]
+
+ignore = [
+    # Docstring rules (can be relaxed for development)
+    "D203",  # one-blank-line-before-class (conflicts with D211)
+    "D213",  # multi-line-summary-second-line (conflicts with D212)
+    "D100",  # Missing docstring in public module
+    "D104",  # Missing docstring in public package
+    
+    # Type checking rules (can be strict in development)
+    "TCH002", # Move third-party import into a type-checking block
+    "TCH003", # Move standard library import into a type-checking block
+    
+    # Performance rules (acceptable for development)
+    "PERF203", # try-except in loop
+    
+    # Pylint rules that can be too strict
+    "PLR0913", # Too many arguments to function call
+    "PLR0912", # Too many branches
+    "PLR2004", # Magic value used in comparison
+    
+    # Security rules that can be relaxed for development
+    "S101",  # Use of assert detected (OK in tests)
+    "S108",  # Probable insecure usage of temp file/directory
+    "S311",  # Standard pseudo-random generators are not suitable for security
+    "S607",  # Starting a process with a partial executable path
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = [
+    "S101",    # Allow assert in tests
+    "S108",    # Allow temp files in tests
+    "S311",    # Allow random in tests
+    "S607",    # Allow subprocess in tests
+    "E402",    # Allow imports not at top in tests
+    "PLR2004", # Allow magic values in tests
+    "D",       # Ignore docstring rules in tests
+]
+"**/__init__.py" = [
+    "D104",    # Allow missing docstrings in __init__.py files
+    "F401",    # Allow unused imports in __init__.py
+]
+"scripts/**/*.py" = [
+    "T20",     # Allow print statements in scripts
+    "S602",    # Allow subprocess shell
+    "S603",    # Allow subprocess without shell escape
+    "D",       # Ignore docstring rules in scripts
+]
+"demos/**/*.py" = [
+    "T20",     # Allow print statements in demos
+    "D",       # Ignore docstring rules in demos
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+disallow_any_generics = false  # Relaxed for development
+disallow_subclassing_any = false  # Relaxed for development
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+warn_unreachable = true
+
+# Third-party library stubs
+[[tool.mypy.overrides]]
+module = [
+    "kubernetes.*",
+    "rich.*",
+    "typer.*",
+    "psutil.*",
+    "prometheus_client.*",
+    "structlog.*",
+    "aioredis.*",
+    "mcp.*"
+]
+ignore_missing_imports = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["agents", "mcp_wrappers", "interfaces"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/agents",
+    "/mcp_wrappers", 
+    "/interfaces",
+    "/tests",
+    "/docs",
+    "/scripts",
+    "/config",
+    "/pytest.ini",
+    "/README.md",
+    "/.pre-commit-config.yaml"
+]
+
+# Development dependency groups for uv
+[dependency-groups]
+dev = [
+    # Testing Framework
+    "pytest>=8.4.1",
+    "pytest-asyncio>=0.23.0", 
+    "pytest-cov>=4.1.0",
+    "pytest-mock>=3.14.1",
+    "pytest-xdist>=3.5.0",
+    
+    # Code Quality
+    "black>=24.1.0",
+    "mypy>=1.8.0",
+    "ruff>=0.1.9",
+    
+    # Development Tools  
+    "pre-commit>=3.6.0",
+    "ipython>=8.18.0",
+    
+    # Performance Tools
+    "py-spy>=0.3.14",
+    "memory-profiler>=0.61.0"
+]
+
+docs = [
+    "mkdocs>=1.5.0",
+    "mkdocs-material>=9.4.0",
+    "mkdocs-git-revision-date-localized-plugin>=1.2.0",
+    "mkdocs-awesome-pages-plugin>=2.9.0"
+]
+
+performance = [
+    "py-spy>=0.3.14",
+    "memory-profiler>=0.61.0", 
+    "line-profiler>=4.1.0",
+    "pycallgraph2>=1.1.3"
+]

@@ -1,0 +1,106 @@
+{
+  "development_environment": {
+    "python_version": "3.11+",
+    "package_manager": "uv",
+    "project_root": "/Users/tw.kim/Documents/AGA/test/k8s-agents-series",
+    "phase": "Phase 5: Agent 개발환경 준비",
+    "status": "active"
+  },
+  "kubernetes_config": {
+    "cluster_context": "docker-desktop",
+    "default_namespace": "k8s-ops-dev",
+    "test_namespaces": [
+      "k8s-ops-dev",
+      "k8s-ops-test",
+      "k8s-ops-monitoring"
+    ],
+    "kubeconfig_path": "/Users/tw.kim/.kube/config"
+  },
+  "mcp_integration": {
+    "kubernetes_mcp_server": {
+      "path": "./third-party/mcp-server-kubernetes/dist/index.js",
+      "version": "v2.7.0",
+      "security_status": "vulnerabilities_fixed",
+      "supported_operations": [
+        "kubectl_get_pods",
+        "kubectl_get_logs", 
+        "kubectl_describe",
+        "kubectl_apply",
+        "kubectl_cluster_info"
+      ]
+    }
+  },
+  "agent_configuration": {
+    "base_agent": {
+      "class": "K8sBaseAgent",
+      "location": "agents/shared/k8s_base_agent.py",
+      "status": "completed",
+      "critical_path": true
+    },
+    "master_orchestrator": {
+      "class": "K8sMasterOrchestrator", 
+      "location": "agents/master/k8s_orchestrator.py",
+      "status": "completed",
+      "dependencies": ["base_agent"]
+    },
+    "ops_agent": {
+      "class": "K8sOpsAgent",
+      "location": "agents/ops_agent/",
+      "status": "pending",
+      "team": "TeamA",
+      "capabilities": ["OPERATIONS", "performance_analysis", "cost_optimization"]
+    },
+    "security_agent": {
+      "class": "K8sSecurityAgent",
+      "location": "agents/security_agent/",
+      "status": "pending", 
+      "team": "TeamB",
+      "capabilities": ["SECURITY", "vulnerability_scanning", "compliance"]
+    },
+    "deployment_agent": {
+      "class": "K8sDeploymentAgent",
+      "location": "agents/deployment_agent/",
+      "status": "pending",
+      "team": "TeamC", 
+      "capabilities": ["DEPLOYMENT", "gitops", "rollback"]
+    }
+  },
+  "testing_configuration": {
+    "test_framework": "pytest",
+    "coverage_target": "90%",
+    "test_categories": {
+      "unit_tests": "tests/unit/",
+      "integration_tests": "tests/integration/",
+      "mcp_integration_tests": "tests/mcp/",
+      "e2e_tests": "tests/e2e/"
+    },
+    "test_environments": {
+      "local": "docker-desktop k8s cluster",
+      "ci": "GitHub Actions with kind cluster"
+    }
+  },
+  "development_tools": {
+    "linting": {
+      "ruff": "enabled",
+      "black": "enabled", 
+      "mypy": "enabled"
+    },
+    "monitoring": {
+      "prometheus": "planned",
+      "grafana": "planned",
+      "logging": "structlog"
+    }
+  },
+  "phase_5_objectives": [
+    "MCP 클라이언트 통합 완료",
+    "Agent 개발환경 표준화",
+    "기본 K8s 작업 테스트 시나리오 구현",
+    "TeamB/TeamC를 위한 개발 가이드라인 제공"
+  ],
+  "success_criteria": {
+    "mcp_integration": "모든 MCP 클라이언트 연결 성공",
+    "agent_communication": "Agent ↔ MCP 서버 통신 검증",
+    "test_coverage": "핵심 기능 90% 테스트 커버리지",
+    "documentation": "개발 환경 설정 가이드 완성"
+  }
+}
