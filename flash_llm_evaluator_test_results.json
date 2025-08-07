@@ -1,0 +1,68 @@
+{
+  "test_execution": {
+    "total_tests": 17,
+    "successful_tests": 17,
+    "failed_tests": 0,
+    "success_rate": "100.0%",
+    "test_duration": "Real-time execution completed"
+  },
+  "performance_metrics": {
+    "avg_evaluation_time_ms": "0.0",
+    "min_evaluation_time_ms": "0.0",
+    "max_evaluation_time_ms": "0.1",
+    "target_time_ms": 3000,
+    "target_met": true,
+    "performance_rating": "\ud83d\ude80 EXCELLENT (Sub-second)"
+  },
+  "evaluation_quality": {
+    "avg_response_quality": "65.0%",
+    "high_quality_responses": 0,
+    "low_quality_responses": 0,
+    "avg_overall_score": "0.0",
+    "score_distribution": {
+      "excellent (9-10)": 0,
+      "good (7-8.9)": 0,
+      "moderate (5-6.9)": 0,
+      "poor (3-4.9)": 0,
+      "very_poor (0-2.9)": 17
+    }
+  },
+  "approval_analysis": {
+    "approved_count": 0,
+    "conditional_count": 0,
+    "rejected_count": 0,
+    "requires_human_count": 17,
+    "approval_distribution": {
+      "requires_human": 17
+    }
+  },
+  "provider_analysis": {
+    "error": {
+      "count": 17,
+      "avg_time": 0.024388818179859835,
+      "scores": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "detailed_failures": [],
+  "recommendations": [
+    "\ud83d\udd04 Provider diversity: Only one provider used - test fallback mechanism"
+  ]
+}

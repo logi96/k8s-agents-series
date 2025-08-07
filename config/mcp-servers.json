@@ -10,7 +10,7 @@
     "security_status": "vulnerabilities_fixed"
   },
   "kom-mcp-server": {
-    "command": "./third-party/kom/kom/main",
+    "command": "./third-party/kom/kom-mcp-server",
     "args": [],
     "env": {
       "KUBECONFIG": "/Users/tw.kim/.kube/config",

@@ -68,7 +68,7 @@ k8s-intelligent-ops/
 │   │   ├── tests/
 │   │   └── pyproject.toml
 │   │
-│   ├── prometheus_mcp/               # Prometheus MCP 래퍼
+│   ├── victoriametrics_mcp/          # VictoriaMetrics MCP 래퍼
 │   │   ├── src/
 │   │   │   ├── server.py
 │   │   │   ├── tools/
@@ -106,7 +106,7 @@ k8s-intelligent-ops/
 │       │   ├── server.py
 │       │   ├── tools/
 │       │   │   ├── exec_command.py   # Pod 내 명령 실행
-│       │   │   ├── real_time_metrics.py # 실시간 메트릭
+│       │   │   ├── real_time_metrics.py # AI 기반 실시간 메트릭 분석
 │       │   │   └── debug_session.py  # 디버깅 세션
 │       │   └── client.py
 │       ├── tests/
@@ -148,7 +148,7 @@ k8s-intelligent-ops/
 ├── shared/                           # 공통 라이브러리
 │   ├── src/
 │   │   ├── logging.py                # 구조화된 로깅
-│   │   ├── metrics.py                # Prometheus 메트릭
+│   │   ├── metrics.py                # VictoriaMetrics API
 │   │   ├── config.py                 # 설정 관리
 │   │   ├── auth.py                   # 인증/인가
 │   │   ├── cache.py                  # 캐싱 시스템
@@ -193,8 +193,8 @@ k8s-intelligent-ops/
 │           └── quick-deploy.sh       # 5분 빠른 배포
 │
 ├── monitoring/                       # 모니터링 구성
-│   ├── prometheus/
-│   │   ├── prometheus.yml
+│   ├── victoriametrics/
+│   │   ├── victoriametrics.yml
 │   │   ├── alerts/
 │   │   │   ├── k8s-ops.yml
 │   │   │   └── deployment.yml
@@ -274,7 +274,7 @@ dependencies = [
     "rich>=13.0.0",
     "typer>=0.9.0",
     "structlog>=23.0.0",
-    "prometheus-client>=0.19.0",
+    "prometheus-client>=0.19.0",  # For metric exposition format compatibility
 ]
 
 [project.optional-dependencies]
@@ -299,7 +299,7 @@ kubernetes = [
 ]
 
 monitoring = [
-    "prometheus-client>=0.19.0",
+    "prometheus-client>=0.19.0",  # For metric exposition format compatibility
     "structlog>=23.0.0",
     "pythonjsonlogger>=2.0.0",
 ]
@@ -404,7 +404,7 @@ k8s-ops-agents:         # 에이전트 배포
   
 k8s-ops-mcp:           # MCP 서버들
   - kom-mcp
-  - prometheus-mcp
+  - victoriametrics-mcp
   - kubescape-mcp
   - fluentbit-mcp (v2.1)
   - kubernetes-mcp-server (통합)

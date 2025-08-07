@@ -35,8 +35,10 @@ graph TB
     OpsAgent --> KOM[kom-sdk MCP]
     OpsAgent --> KUBERNETES[kubernetes-mcp-server]
     
-    %% Phase 2/3 계획 (점선으로 표시)
-    OpsAgent -.-> PROM[prometheus MCP - Phase 2]
+    %% Phase 2/3 계획 (점선으로 표시) 
+    OpsAgent -.-> VM[VictoriaMetrics MCP - Phase 2]
+    DeployAgent -.-> VM
+    SecAgent -.-> VM
     OpsAgent -.-> FLUENT[fluentbit MCP - Phase 3]
     
     SecAgent --> KUBESCAPE[kubescape MCP]
@@ -49,7 +51,7 @@ graph TB
     KUBESCAPE --> K8sCluster
     
     %% Phase 2/3 계획 연결 (점선)
-    PROM -.-> Prometheus[Prometheus - Phase 2]
+    VM -.-> VictoriaMetrics[VictoriaMetrics - Phase 2]
     FLUENT -.-> FluentBit[FluentBit - Phase 3]
 ```
 
@@ -74,7 +76,7 @@ graph TB
 
 #### **외부 시스템 계층**
 - **Kubernetes Cluster**: 관리 대상 클러스터 (Phase 1)
-- **Monitoring Systems**: Grafana (Phase 1), Prometheus (Phase 2 계획), FluentBit (Phase 3 계획)
+- **Monitoring Systems**: Grafana (Phase 1), VictoriaMetrics (Phase 2 계획), FluentBit (Phase 3 계획)
 - **Security Tools**: Kubescape (Phase 1), OPA/Kyverno (Phase 1)
 - **GitOps Tools**: kubernetes-mcp-server 통합 (Phase 1)
 
@@ -233,7 +235,7 @@ DeploymentAgent:
 
 #### **메트릭 수집**
 ```yaml
-Prometheus 메트릭:
+VictoriaMetrics 메트릭:
   - k8s_ops_queries_total
   - k8s_ops_query_duration_seconds  
   - k8s_ops_mcp_calls_total
@@ -272,20 +274,20 @@ Prometheus 메트릭:
 ### 📋 **TeamA (Operations & Performance)**
 - [ ] MasterOrchestrator가 모든 Agent 타입 라우팅 지원
 - [ ] OpsAgent가 표준 BaseAgent 인터페이스 구현
-- [ ] kom-sdk, prometheus MCP 서버 표준 프로토콜 준수
+- [ ] kom-sdk, VictoriaMetrics MCP 서버 표준 프로토콜 준수
 - [ ] 공통 메트릭 및 로깅 프레임워크 사용
 
 ### 📋 **TeamB (Security & Compliance)**  
 - [ ] SecurityAgent가 표준 BaseAgent 인터페이스 구현
 - [ ] MasterOrchestrator의 라우팅 규칙에 맞춰 쿼리 분류 지원
 - [ ] kubescape, opa MCP 서버 표준 프로토콜 준수
-- [ ] 보안 메트릭이 공통 Prometheus에 통합
+- [ ] 보안 메트릭이 공통 VictoriaMetrics에 통합
 
 ### 📋 **TeamC (Deployment & GitOps)**
 - [ ] DeploymentAgent가 표준 BaseAgent 인터페이스 구현  
 - [ ] MasterOrchestrator의 라우팅 규칙에 맞춰 쿼리 분류 지원
 - [ ] argocd, fluentbit MCP 서버 표준 프로토콜 준수
-- [ ] 배포 메트릭이 공통 Prometheus에 통합
+- [ ] 배포 메트릭이 공통 VictoriaMetrics에 통합
 
 ---
 
@@ -324,7 +326,7 @@ Prometheus 메트릭:
 
 ### **🔌 MCP 통합 상세 구현**
 > **📖 kom-sdk MCP**: [kom-sdk MCP 통합](../../k8s-agents-series/mcp-integration/01-kom-sdk-integration.md) - Kubernetes 운영 도구 48개 MCP 래퍼 구현
-> **📖 Prometheus MCP**: [Prometheus MCP 통합](../../k8s-agents-series/mcp-integration/02-prometheus-integration.md) - 메트릭 수집, 성능 모니터링 MCP 구현
+> **📖 VictoriaMetrics MCP**: [VictoriaMetrics MCP 통합](../plan/active/victoriametrics-mcp-integration.md) - AI 기반 메트릭 수집, 이상 탐지 MCP 구현
 > **📖 Kubescape MCP**: [Kubescape MCP 통합](../../k8s-agents-series/mcp-integration/03-kubescape-integration.md) - 포괄적 보안 스캔, 컴플라이언스 검증, 다중 프레임워크 지원 MCP 구현
 > **📖 FluentBit MCP**: [FluentBit MCP 통합](../../k8s-agents-series/mcp-integration/04-fluentbit-integration.md) - 로그 수집, 분석, 알람 MCP 구현
 > **📖 Kubernetes MCP**: [Kubernetes 통합 MCP](../../k8s-agents-series/mcp-integration/05-k8s-client-integration.md) - Kubernetes 클러스터 통합 관리 MCP 구현 (kubernetes-mcp-server)
@@ -337,7 +339,7 @@ Prometheus 메트릭:
 > **📖 디버깅**: [디버깅 가이드](../../k8s-agents-series/development/04-debugging-guide.md) - 로깅, 메트릭, 분산 추적을 통한 문제 해결
 
 ### **📊 운영 모니터링 상세**
-> **📖 모니터링 설정**: [모니터링 시스템](../../k8s-agents-series/operations/01-monitoring-setup.md) - Prometheus, Grafana 대시보드 구성
+> **📖 모니터링 설정**: [모니터링 시스템](../../k8s-agents-series/operations/01-monitoring-setup.md) - VictoriaMetrics, Grafana 대시보드 구성
 > **📖 로깅 시스템**: [중앙화 로깅](../../k8s-agents-series/operations/02-logging-system.md) - structlog, ELK Stack 통합
 > **📖 알림 시스템**: [알림 자동화](../../k8s-agents-series/operations/03-alerting-system.md) - Alert Manager, 장애 감지 및 통지
 > **📖 성능 메트릭**: [성능 측정](../../k8s-agents-series/operations/04-performance-metrics.md) - SLA 지표, 성능 벤치마크

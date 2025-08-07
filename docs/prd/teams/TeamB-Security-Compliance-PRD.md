@@ -321,6 +321,48 @@ class OPAMCPServer:
         pass
 ```
 
+#### **1.2.3 VictoriaMetrics 보안 모니터링 통합**
+```python
+# agents/security_agent/security_metrics_monitor.py
+class SecurityMetricsMonitor:
+    """보안 메트릭 모니터링 (VictoriaMetrics 연동)"""
+    
+    async def monitor_security_events(
+        self,
+        time_range: str = "1h",
+        severity_threshold: str = "medium"
+    ) -> Dict[str, Any]:
+        """보안 이벤트 실시간 모니터링"""
+        pass
+    
+    async def detect_security_anomalies(
+        self,
+        baseline_days: int = 7
+    ) -> Dict[str, Any]:
+        """보안 이상 패턴 탐지 (Z-score 기반)"""
+        pass
+    
+    async def track_vulnerability_trends(
+        self,
+        cve_severity: str = "high"
+    ) -> Dict[str, Any]:
+        """취약점 발견 추세 분석"""
+        pass
+    
+    async def monitor_policy_violations(
+        self,
+        policy_types: List[str] = None
+    ) -> Dict[str, Any]:
+        """정책 위반 패턴 모니터링"""
+        pass
+```
+
+**보안 모니터링 통합 이점**:
+- **실시간 보안 이벤트**: 취약점 발견/수정 추이를 시계열로 추적
+- **이상 패턴 탐지**: 평소와 다른 보안 스캔 결과나 정책 위반 급증 감지
+- **컴플라이언스 추적**: CIS/NSA 벤치마크 점수 변화 모니터링
+- **자동 알림**: 심각한 취약점 발견 시 즉시 TeamA OpsAgent와 연동
+
 ### 1.3 보안 분석 알고리즘
 
 #### **1.3.1 위험도 평가 시스템**

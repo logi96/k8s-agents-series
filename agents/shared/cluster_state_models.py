@@ -221,6 +221,11 @@ class ClusterState:
     cluster_memory_usage: float = 0.0
     cluster_storage_usage: float = 0.0
     
+    # VictoriaMetrics Information (from victoriametrics-mcp-server)
+    vm_alerts: List[Dict[str, Any]] = field(default_factory=list)
+    performance_trends: List[Dict[str, Any]] = field(default_factory=list)
+    vm_storage_info: Dict[str, Any] = field(default_factory=dict)
+    
     # Health Information (from kom-mcp-server)
     cluster_health: Optional[ClusterHealthMetrics] = None
     

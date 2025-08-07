@@ -32,13 +32,13 @@ class KubernetesMCPClient:
     config/mcp-servers.json에 구성된 kubernetes-mcp-server와 통신하여
     K8s 클러스터 작업을 수행합니다.
 
-    Phase 5에서 구현되는 핵심 통합 컴포넌트입니다.
+    Phase 2.2: Context Manager 패턴으로 지속적 프로세스 관리 구현.
     """
 
     def __init__(self) -> None:
         """Kubernetes MCP 클라이언트 초기화.
 
-        Phase 2.1: 재시도 메커니즘 및 에러 처리 설정이 추가되었습니다.
+        Phase 2.2: Context Manager 패턴 및 지속적 프로세스 관리 추가.
         """
         self.logger = logging.getLogger(__name__)
         self.project_root = Path(__file__).parent.parent.parent
@@ -46,11 +46,16 @@ class KubernetesMCPClient:
         self.mcp_server_path: Path | None = None
         self.node_path: str | None = None
 
-        # Phase 2.1: 재시도 메커니즘 설정
-        self.timeout_seconds = 30
+        # Phase 2.2: 지속적 프로세스 관리
+        self.process: subprocess.Popen | None = None
+        self._process_ready = False
+        self.request_id_counter = 0
+        
+        # 재시도 메커니즘 설정
+        self.timeout_seconds = 45  # Node.js 초기화를 고려하여 증가
         self.retry_count = 3
-        self.retry_delay = 1.0  # 초기 지연 시간 (초)
-        self.max_retry_delay = 8.0  # 최대 지연 시간 (초)
+        self.retry_delay = 2.0  # 초기 지연 시간 증가
+        self.max_retry_delay = 16.0  # 최대 지연 시간 증가
 
         # 에러 분류기
         self.error_classifier = get_error_classifier()
@@ -94,6 +99,139 @@ class KubernetesMCPClient:
                 context={"operation": "load_config", "config_path": str(self.mcp_config_path)}
             )
             raise create_typed_exception(error_info)
+
+    async def __aenter__(self):
+        """Context Manager 진입 - MCP 서버 프로세스 시작."""
+        await self._start_server()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        """Context Manager 종료 - MCP 서버 프로세스 종료."""
+        await self._stop_server()
+
+    async def _start_server(self) -> None:
+        """MCP 서버 프로세스 시작 및 초기화."""
+        if self.process and self.process.poll() is None:
+            return  # 이미 실행 중
+
+        try:
+            self.logger.info(f"Starting Kubernetes MCP server: {self.node_path} {self.mcp_server_path}")
+            
+            # subprocess.Popen으로 지속적 프로세스 생성
+            self.process = subprocess.Popen(
+                [self.node_path, str(self.mcp_server_path)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=self.env,
+                text=True,  # 텍스트 모드 활성화
+                bufsize=0   # 버퍼링 없이 즉시 처리
+            )
+            
+            # MCP 서버 초기화 대기 및 확인
+            await self._initialize_server()
+            
+        except Exception as e:
+            error_info = classify_and_create_error_info(
+                f"Failed to start Kubernetes MCP server: {str(e)}",
+                context={"operation": "start_server", "server_path": str(self.mcp_server_path)}
+            )
+            raise create_typed_exception(error_info)
+
+    async def _stop_server(self) -> None:
+        """MCP 서버 프로세스 안전 종료."""
+        if self.process:
+            try:
+                self.process.terminate()
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+            except Exception as e:
+                self.logger.warning(f"Error stopping MCP server: {e}")
+            finally:
+                self.process = None
+                self._process_ready = False
+
+    async def _initialize_server(self) -> None:
+        """MCP 서버 초기화 및 준비 상태 확인."""
+        init_request = {
+            "jsonrpc": "2.0",
+            "id": self._next_request_id(),
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "clientInfo": {
+                    "name": "k8s-python-client",
+                    "version": "1.0.0"
+                }
+            }
+        }
+        
+        # 초기화 요청 전송 및 응답 확인
+        response = await self._send_request_to_process(init_request, timeout=30.0)
+        if "error" in response:
+            raise MCPClientError(f"MCP server initialization failed: {response['error']}")
+        
+        self._process_ready = True
+        self.logger.info("Kubernetes MCP server initialized successfully")
+
+    def _next_request_id(self) -> int:
+        """다음 요청 ID 생성."""
+        self.request_id_counter += 1
+        return self.request_id_counter
+
+    async def _send_request_to_process(self, request: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
+        """지속적 프로세스에 요청 전송."""
+        if not self.process or self.process.poll() is not None:
+            raise MCPClientError("MCP server process is not running")
+
+        try:
+            # 요청 전송
+            request_json = json.dumps(request) + "\n"
+            self.process.stdin.write(request_json)
+            self.process.stdin.flush()  # 즉시 플러시
+
+            self.logger.debug(f"Sent MCP request: {request}")
+
+            # 비동기 응답 읽기
+            response_line = await asyncio.wait_for(
+                self._read_response(),
+                timeout=timeout
+            )
+
+            response = json.loads(response_line.strip())
+            self.logger.debug(f"Received MCP response: {response}")
+
+            return response
+
+        except asyncio.TimeoutError:
+            error_info = classify_and_create_error_info(
+                f"MCP request timed out after {timeout} seconds",
+                context={"operation": "send_request", "timeout": timeout}
+            )
+            raise create_typed_exception(error_info)
+        except Exception as e:
+            error_info = classify_and_create_error_info(
+                f"MCP communication error: {str(e)}",
+                context={"operation": "send_request", "error_type": type(e).__name__}
+            )
+            raise create_typed_exception(error_info)
+
+    async def _read_response(self) -> str:
+        """MCP 서버에서 비동기적으로 응답 읽기."""
+        if not self.process:
+            raise MCPClientError("No active MCP server process")
+            
+        # 비동기적으로 stdout에서 한 줄 읽기
+        loop = asyncio.get_event_loop()
+        response = await loop.run_in_executor(None, self.process.stdout.readline)
+        
+        if not response:
+            raise MCPClientError("MCP server closed connection")
+            
+        return response
 
     async def _execute_with_retry(
         self,
@@ -643,63 +781,30 @@ class KubernetesMCPClient:
             raise create_typed_exception(error_info)
 
     async def _send_mcp_request(self, request: dict[str, Any]) -> dict[str, Any]:
-        """MCP 서버에 요청 전송."""
+        """MCP 서버에 요청 전송 (Context Manager 패턴 사용).
+        
+        Phase 2.2: 지속적 프로세스를 활용한 효율적 통신 구현.
+        """
         try:
-            # MCP 서버 프로세스 실행
-            if not self.node_path or not self.mcp_server_path:
-                raise MCPClientError("MCP server configuration not loaded")
-
-            proc = await asyncio.create_subprocess_exec(
-                self.node_path,
-                str(self.mcp_server_path),
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=self.env,
-            )
-
-            # JSON-RPC 요청 전송
-            request_json = json.dumps(request).encode() + b"\n"
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(input=request_json), timeout=30.0
-            )
-
-            if stderr:
-                self.logger.warning(f"MCP server stderr: {stderr.decode()}")
-
-            if not stdout:
-                raise MCPClientError("No response from MCP server")
-
-            # 응답 파싱
-            response_text = stdout.decode().strip()
-            if not response_text:
-                raise MCPClientError("Empty response from MCP server")
-
-            response: dict[str, Any] = json.loads(response_text)
-
-            # 에러 응답 처리
-            if "error" in response:
-                error_info = response["error"]
+            # Context Manager를 통한 지속적 프로세스 사용 확인
+            if not self._process_ready or not self.process or self.process.poll() is not None:
                 raise MCPClientError(
-                    f"MCP server error: {error_info.get('message', 'Unknown error')}"
+                    "MCP server process not ready. Use 'async with KubernetesMCPClient()' context manager."
                 )
-
-            return response
-
-        except TimeoutError:
-            if proc:
-                proc.terminate()
-                await proc.wait()
-            raise MCPClientError("MCP request timeout")
-
-        except json.JSONDecodeError as e:
-            raise MCPClientError(f"Invalid JSON response: {str(e)}")
-
+            
+            # 기존의 _send_request_to_process 활용
+            return await self._send_request_to_process(request)
+            
+        except MCPClientError:
+            # 이미 분류된 에러는 그대로 재발생
+            raise
         except Exception as e:
-            if proc:
-                proc.terminate()
-                await proc.wait()
-            raise MCPClientError(f"MCP request failed: {str(e)}")
+            # 에러 분류 및 적절한 예외 발생
+            error_info = classify_and_create_error_info(
+                f"MCP request failed: {str(e)}",
+                context={"operation": "send_mcp_request", "error_type": type(e).__name__}
+            )
+            raise create_typed_exception(error_info)
 
 
 class MCPClientManager:

@@ -75,7 +75,7 @@ class K8sMasterOrchestrator(AgentOrchestrator):
 
         # Enhanced Orchestration Components
         self.pattern_factory = OrchestrationPatternFactory()
-        self.cluster_state = ClusterState()  # Initialize cluster state tracking
+        self.cluster_state: Optional[ClusterState] = None  # Initialize cluster state tracking (loaded on demand)
         self.active_tasks: Dict[str, OrchestrationTask] = {}
         self.task_counter = 0
         

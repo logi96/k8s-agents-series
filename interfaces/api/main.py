@@ -20,6 +20,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
+# Import monitoring dashboard
+from interfaces.api.monitoring_dashboard import dashboard_router
+
 # === 상수 정의 ===
 API_TITLE = "K8s Intelligent Operations API"
 API_DESCRIPTION = """
@@ -208,6 +211,9 @@ app.add_middleware(
 
 # 서버 시작 시간 기록
 server_start_time = datetime.now()
+
+# Include monitoring dashboard router
+app.include_router(dashboard_router, prefix="/api", tags=["monitoring"])
 
 
 # === 유틸리티 함수 ===

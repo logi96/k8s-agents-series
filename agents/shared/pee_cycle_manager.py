@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union
+import re
 
 from .cluster_state_models import ClusterState
 from .evaluation_models import (
@@ -24,6 +25,13 @@ from .evaluation_models import (
 )
 from .flash_llm_evaluator import FlashLLMEvaluator, get_flash_evaluator
 from .mcp_state_collector import MCPStateCollector, get_state_collector
+
+# Try to import enhanced collector for Phase 2.3
+try:
+    from .mcp_state_collector_v2 import get_state_collector_v2
+    USE_ENHANCED_COLLECTOR = True
+except ImportError:
+    USE_ENHANCED_COLLECTOR = False
 
 
 class PEEPhase(Enum):
@@ -69,10 +77,18 @@ class PEECycleState:
     evaluation: Optional[EvaluationResult] = None
     execution_results: List[Dict[str, Any]] = field(default_factory=list)
     
-    # Retry logic
+    # Enhanced Retry logic (Phase 2.2)
     retry_count: int = 0
-    max_retries: int = 3
+    max_retries: int = 5  # Increased from 3 to 5 for better recovery
     retry_delay_seconds: int = 5
+    retry_delay_multiplier: float = 1.5  # More gradual backoff than 2x
+    max_backoff_seconds: int = 45  # Increased maximum backoff
+    
+    # Phase 2.2: Advanced error tracking
+    error_type: Optional[str] = None
+    error_category: Optional[str] = None
+    consecutive_failures: int = 0
+    last_successful_phase: Optional[PEEPhase] = None
     
     # Performance metrics
     total_duration_ms: float = 0.0
@@ -98,7 +114,8 @@ class PEECycleState:
         """Check if cycle should retry after failure."""
         return (
             self.current_phase == PEEPhase.FAILED and
-            self.retry_count < self.max_retries
+            self.retry_count < self.max_retries and
+            self.consecutive_failures < 8  # Circuit breaker: max 8 consecutive failures
         )
 
 
@@ -134,21 +151,76 @@ class PEECycleManager:
         self.completed_cycles: List[PEECycleState] = []
         self.max_completed_history = 100
         
-        # Performance metrics
+        # Enhanced Performance metrics (Phase 2.2)
         self.total_cycles = 0
         self.successful_cycles = 0
         self.average_cycle_time = 0.0
+        self.retry_success_rate = 0.0
+        self.error_type_stats: Dict[str, Dict[str, int]] = {}
+        self.phase_failure_stats: Dict[PEEPhase, int] = {}
+        self.recovery_strategy_stats: Dict[str, Dict[str, int]] = {}
         
         # Configuration
         self.enable_automatic_retry = True
         self.max_concurrent_cycles = 5
         self.cycle_timeout_minutes = 15
+        
+        # Phase 2.2: Advanced error recovery configuration
+        self.error_patterns: Dict[str, Dict[str, Any]] = {
+            "api_timeout": {
+                "patterns": [r"timeout", r"connection.*timeout", r"read timeout", r"request timeout"],
+                "category": "network",
+                "max_retries": 4,
+                "base_delay": 8,
+                "strategy": "exponential_backoff"
+            },
+            "mcp_failure": {
+                "patterns": [r"mcp.*server", r"connection.*refused", r"server not available"],
+                "category": "infrastructure", 
+                "max_retries": 3,
+                "base_delay": 10,
+                "strategy": "linear_backoff"
+            },
+            "llm_evaluation_error": {
+                "patterns": [r"evaluation.*failed", r"llm.*error", r"model.*unavailable"],
+                "category": "evaluation",
+                "max_retries": 5,
+                "base_delay": 3,
+                "strategy": "immediate_retry"
+            },
+            "kubernetes_error": {
+                "patterns": [r"kubectl.*failed", r"resource.*not found", r"permission denied"],
+                "category": "kubernetes",
+                "max_retries": 3,
+                "base_delay": 5,
+                "strategy": "exponential_backoff"
+            },
+            "resource_constraint": {
+                "patterns": [r"insufficient.*resources", r"memory.*limit", r"cpu.*limit"],
+                "category": "resources",
+                "max_retries": 2,
+                "base_delay": 20,
+                "strategy": "fixed_delay"
+            }
+        }
+        
+        # Circuit breaker tracking
+        self.error_circuit_breaker: Dict[str, Dict[str, Any]] = {}
+        self.adaptive_retry_stats: Dict[str, List[bool]] = {}  # Success/failure tracking per error type
     
     async def initialize(self) -> bool:
         """Initialize PEE cycle components."""
         try:
-            # Initialize MCP state collector
-            self.state_collector = await get_state_collector()
+            # Initialize MCP state collector (use V2 if available for Phase 2.3)
+            if USE_ENHANCED_COLLECTOR:
+                try:
+                    self.state_collector = await get_state_collector_v2()
+                    self.logger.info("🚀 Using enhanced MCP State Collector V2 (Phase 2.3)")
+                except Exception as e:
+                    self.logger.warning(f"Failed to use V2 collector, falling back: {str(e)}")
+                    self.state_collector = await get_state_collector()
+            else:
+                self.state_collector = await get_state_collector()
             
             # Initialize Flash LLM evaluator
             self.flash_evaluator = get_flash_evaluator()
@@ -208,6 +280,18 @@ class PEECycleManager:
             if cycle_state.current_phase == PEEPhase.COMPLETED:
                 cycle_state.success = True
                 self.successful_cycles += 1
+                cycle_state.consecutive_failures = 0  # Reset consecutive failures on success
+                
+                # ✅ Phase 2.2: Record retry success for learning if this was a retry
+                if cycle_state.retry_count > 0 and hasattr(cycle_state, 'error_type'):
+                    if cycle_state.error_type and cycle_state.last_successful_phase:
+                        # Determine which retry strategy was likely used
+                        retry_strategy = self._determine_used_retry_strategy(cycle_state)
+                        self._record_retry_success(cycle_state.error_type, retry_strategy)
+                        self.logger.info(
+                            f"✅ Retry success: {cycle_state.error_type} recovered with {retry_strategy} "
+                            f"(attempt {cycle_state.retry_count}/{cycle_state.max_retries})"
+                        )
             
             # Update performance metrics
             cycle_state.total_duration_ms = cycle_state.get_elapsed_time()
@@ -240,20 +324,36 @@ class PEECycleManager:
         emergency: bool,
         plan_type: Optional[PlanType]
     ) -> None:
-        """Execute all phases of the PEE cycle."""
+        """Enhanced PEE cycle execution with Phase 2.2 smart recovery."""
         while not cycle_state.is_complete() and cycle_state.retry_count <= cycle_state.max_retries:
             try:
+                # Phase 2.2: Smart phase execution with skip logic
                 if cycle_state.current_phase == PEEPhase.IDLE:
                     await self._plan_phase(cycle_state, context, plan_type)
                 
                 elif cycle_state.current_phase == PEEPhase.PLANNING:
-                    await self._evaluate_phase(cycle_state, emergency)
+                    # Phase 2.2: Skip to evaluation if plan already exists (retry scenario)
+                    if cycle_state.plan and cycle_state.retry_count > 0:
+                        self.logger.info(f"Skipping planning phase - plan exists (retry {cycle_state.retry_count})")
+                        cycle_state.current_phase = PEEPhase.EVALUATING
+                    else:
+                        await self._evaluate_phase(cycle_state, emergency)
                 
                 elif cycle_state.current_phase == PEEPhase.EVALUATING:
-                    await self._execute_phase(cycle_state)
+                    # Phase 2.2: Skip to execution if evaluation already exists (retry scenario)
+                    if cycle_state.evaluation and cycle_state.retry_count > 0:
+                        self.logger.info(f"Skipping evaluation phase - evaluation exists (retry {cycle_state.retry_count})")
+                        cycle_state.current_phase = PEEPhase.EXECUTING
+                    else:
+                        await self._execute_phase(cycle_state)
                 
                 elif cycle_state.current_phase == PEEPhase.EXECUTING:
-                    await self._monitoring_phase(cycle_state)
+                    # Phase 2.2: Skip to monitoring if execution results exist (retry scenario)
+                    if cycle_state.execution_results and cycle_state.retry_count > 0:
+                        self.logger.info(f"Skipping execution phase - results exist (retry {cycle_state.retry_count})")
+                        cycle_state.current_phase = PEEPhase.MONITORING
+                    else:
+                        await self._monitoring_phase(cycle_state)
                 
                 elif cycle_state.current_phase == PEEPhase.MONITORING:
                     cycle_state.current_phase = PEEPhase.COMPLETED
@@ -263,12 +363,22 @@ class PEECycleManager:
                     await self._retry_phase(cycle_state)
                 
             except Exception as e:
+                # 🔥 Phase 2.2: Advanced error handling with intelligent recovery
+                cycle_state.error_message = str(e)
+                cycle_state.consecutive_failures += 1
+                
                 if self.enable_automatic_retry and cycle_state.should_retry():
                     cycle_state.retry_count += 1
                     cycle_state.current_phase = PEEPhase.RETRYING
                     cycle_state.warnings.append(f"Retry {cycle_state.retry_count}: {str(e)}")
-                    self.logger.warning(f"PEE cycle retry {cycle_state.retry_count}: {str(e)}")
+                    self.logger.warning(f"🔄 PEE cycle retry {cycle_state.retry_count}/{cycle_state.max_retries}: {str(e)[:200]}")
+                    
+                    # Record retry attempt for statistics
+                    if hasattr(cycle_state, 'error_type') and cycle_state.error_type:
+                        if cycle_state.error_type in self.error_type_stats:
+                            self.error_type_stats[cycle_state.error_type]["retries"] += 1
                 else:
+                    self.logger.error(f"❌ PEE cycle exhausted retries or retry disabled: {str(e)[:200]}")
                     raise
     
     async def _plan_phase(
@@ -285,7 +395,15 @@ class PEECycleManager:
         
         try:
             # Collect current cluster state
-            cluster_state = await self.state_collector.collect_cluster_state(use_cache=False)
+            # Use enhanced collector with query optimization if available (Phase 2.3)
+            if USE_ENHANCED_COLLECTOR and hasattr(self.state_collector, 'analyze_query_domain'):
+                cluster_state = await self.state_collector.collect_cluster_state(
+                    query=cycle_state.query,  # Pass query for domain analysis
+                    use_cache=False,
+                    force_refresh=True
+                )
+            else:
+                cluster_state = await self.state_collector.collect_cluster_state(use_cache=False)
             cycle_state.cluster_state = cluster_state
             
             # Create plan using agent-specific planning logic
@@ -395,7 +513,15 @@ class PEECycleManager:
             await asyncio.sleep(2)
             
             # Collect updated cluster state
-            updated_state = await self.state_collector.collect_cluster_state(use_cache=False)
+            # Use enhanced collector with query optimization if available (Phase 2.3)
+            if USE_ENHANCED_COLLECTOR and hasattr(self.state_collector, 'analyze_query_domain'):
+                updated_state = await self.state_collector.collect_cluster_state(
+                    query=cycle_state.query,  # Pass query for monitoring phase
+                    use_cache=True,  # Can use cache for monitoring
+                    force_refresh=False
+                )
+            else:
+                updated_state = await self.state_collector.collect_cluster_state(use_cache=False)
             
             # Verify execution success
             verification_result = await self._verify_execution_success(
@@ -412,17 +538,183 @@ class PEECycleManager:
             raise Exception(f"Monitoring failed: {str(e)}")
     
     async def _retry_phase(self, cycle_state: PEECycleState) -> None:
-        """Execute RETRY phase - prepare for retry attempt."""
-        self.logger.info(f"Starting RETRY phase for cycle {cycle_state.cycle_id} (attempt {cycle_state.retry_count})")
+        """🔄 Phase 2.2: Advanced RETRY phase with intelligent recovery strategies.
         
-        # Wait before retry
-        await asyncio.sleep(cycle_state.retry_delay_seconds)
+        Enhanced Features:
+        - 🎯 Adaptive error classification and strategy selection
+        - ⚡ Multi-level backoff strategies (exponential, linear, immediate, fixed)
+        - 🛡️ Circuit breaker patterns to prevent repeated failures
+        - 📊 Success rate tracking and learning from retry patterns
+        - 🧠 Smart state preservation for optimal recovery paths
+        """
+        self.logger.info(f"🔄 Starting Phase 2.2 RETRY for cycle {cycle_state.cycle_id} (attempt {cycle_state.retry_count})")
         
-        # Reset to planning phase for retry
-        cycle_state.current_phase = PEEPhase.IDLE
-        cycle_state.plan = None
-        cycle_state.evaluation = None
-        cycle_state.execution_results = []
+        # Phase 2.2: Enhanced error classification
+        error_type, error_config = self._classify_error_advanced(cycle_state.error_message or "")
+        cycle_state.error_type = error_type
+        cycle_state.error_category = error_config.get("category", "unknown")
+        
+        # Update error statistics
+        self._update_error_stats(error_type, cycle_state.current_phase)
+        
+        # Check circuit breaker
+        if self._is_circuit_breaker_open(error_type):
+            self.logger.warning(f"🚫 Circuit breaker OPEN for error type: {error_type}")
+            cycle_state.error_message = f"Circuit breaker open for {error_type}"
+            cycle_state.current_phase = PEEPhase.FAILED
+            return
+        
+        # Phase 2.2: Adaptive backoff delay based on error type
+        backoff_delay = self._calculate_adaptive_backoff(
+            cycle_state.retry_count,
+            error_config.get("strategy", "exponential_backoff"),
+            error_config.get("base_delay", 5)
+        )
+        
+        self.logger.info(f"🕒 Adaptive backoff ({error_config.get('strategy')}): {backoff_delay}s for {error_type}")
+        await asyncio.sleep(backoff_delay)
+        
+        # Phase 2.2: Intelligent selective retry based on failure analysis
+        last_successful_phase = self._determine_last_successful_phase(cycle_state)
+        cycle_state.last_successful_phase = last_successful_phase
+        
+        retry_strategy = self._select_enhanced_retry_strategy(
+            cycle_state, last_successful_phase, error_type, error_config
+        )
+        
+        self.logger.info(f"🎯 Retry strategy: {retry_strategy} | Error: {error_type} | Last success: {last_successful_phase.value}")
+        
+        # Apply enhanced retry strategy
+        self._apply_retry_strategy(cycle_state, retry_strategy)
+        
+        # Update retry strategy statistics
+        self._update_retry_stats(retry_strategy, error_type)
+    
+    def _determine_last_successful_phase(self, cycle_state: PEECycleState) -> PEEPhase:
+        """📊 Phase 2.2: Determine the last successfully completed phase with enhanced logic."""
+        # Check execution results and their success status
+        if cycle_state.execution_results:
+            # Verify if execution actually succeeded
+            successful_steps = sum(
+                1 for result in cycle_state.execution_results 
+                if isinstance(result, dict) and result.get("status") == "success"
+            )
+            if successful_steps > 0:
+                return PEEPhase.EXECUTING
+        
+        # Check evaluation quality
+        if cycle_state.evaluation:
+            # Verify evaluation is valid and actionable
+            if (
+                cycle_state.evaluation.approval_status in [ApprovalStatus.APPROVED, ApprovalStatus.CONDITIONAL]
+                and cycle_state.evaluation.overall_score > 5.0
+            ):
+                return PEEPhase.EVALUATING
+        
+        # Check plan completeness
+        if cycle_state.plan:
+            # Verify plan has actionable steps
+            if cycle_state.plan.steps and len(cycle_state.plan.steps) > 0:
+                return PEEPhase.PLANNING
+        
+        return PEEPhase.IDLE
+    
+    def _classify_error_advanced(self, error_message: str) -> tuple[str, Dict[str, Any]]:
+        """🔍 Phase 2.2: Advanced error classification using regex patterns."""
+        error_msg_lower = error_message.lower()
+        
+        for error_type, config in self.error_patterns.items():
+            for pattern in config["patterns"]:
+                if re.search(pattern, error_msg_lower):
+                    return error_type, config
+        
+        # Default classification for unmatched errors
+        return "unknown_error", {
+            "category": "unknown",
+            "max_retries": 2,
+            "base_delay": 10,
+            "strategy": "exponential_backoff"
+        }
+    
+    def _calculate_adaptive_backoff(self, retry_count: int, strategy: str, base_delay: int) -> float:
+        """⚡ Phase 2.2: Calculate adaptive backoff delay based on strategy."""
+        if strategy == "immediate_retry":
+            return 1.0  # Almost immediate retry for transient errors
+        elif strategy == "linear_backoff":
+            return min(base_delay * retry_count, self.max_concurrent_cycles * 10)
+        elif strategy == "exponential_backoff":
+            return min(base_delay * (1.5 ** (retry_count - 1)), 45)
+        elif strategy == "fixed_delay":
+            return base_delay
+        else:
+            # Default exponential backoff
+            return min(base_delay * (2 ** (retry_count - 1)), 30)
+    
+    def _select_enhanced_retry_strategy(
+        self, 
+        cycle_state: PEECycleState, 
+        last_successful: PEEPhase,
+        error_type: str,
+        error_config: Dict[str, Any]
+    ) -> str:
+        """🎯 Phase 2.2: Enhanced retry strategy selection with error-aware logic."""
+        error_category = error_config.get("category", "unknown")
+        
+        # Network/API errors - adaptive retry based on last successful phase
+        if error_category in ["network", "infrastructure"]:
+            if last_successful == PEEPhase.EXECUTING:
+                return "monitoring_retry"  # Keep everything, just re-verify
+            elif last_successful == PEEPhase.EVALUATING:
+                return "execute_retry"  # Keep evaluation, retry execution
+            elif last_successful == PEEPhase.PLANNING:
+                return "evaluate_retry"  # Keep plan, retry evaluation
+                
+        # Evaluation-specific errors - focused retry
+        elif error_category == "evaluation":
+            if last_successful in [PEEPhase.PLANNING, PEEPhase.EVALUATING, PEEPhase.EXECUTING]:
+                return "evaluate_retry"  # Keep plan, retry evaluation only
+                
+        # Kubernetes execution errors - execution-focused retry
+        elif error_category == "kubernetes":
+            if last_successful == PEEPhase.EVALUATING:
+                return "execute_retry"  # Keep plan and evaluation, retry execution
+            elif last_successful == PEEPhase.EXECUTING:
+                return "monitoring_retry"  # Execution may have succeeded, verify
+                
+        # Resource constraint errors - usually need fresh planning
+        elif error_category == "resources":
+            return "partial_restart"  # Fresh planning with resource awareness
+            
+        # Critical or unknown errors - full restart with enhanced planning
+        return "full_restart"
+    
+    def _apply_retry_strategy(self, cycle_state: PEECycleState, retry_strategy: str) -> None:
+        """🔧 Phase 2.2: Apply selected retry strategy to cycle state."""
+        if retry_strategy == "full_restart":
+            cycle_state.current_phase = PEEPhase.IDLE
+            cycle_state.plan = None
+            cycle_state.evaluation = None
+            cycle_state.execution_results = []
+            
+        elif retry_strategy == "partial_restart":
+            # Keep cluster state but refresh planning
+            cycle_state.current_phase = PEEPhase.IDLE
+            cycle_state.plan = None
+            cycle_state.evaluation = None
+            cycle_state.execution_results = []
+            
+        elif retry_strategy == "evaluate_retry":
+            cycle_state.current_phase = PEEPhase.PLANNING  # Will skip to evaluate
+            cycle_state.evaluation = None
+            cycle_state.execution_results = []
+            
+        elif retry_strategy == "execute_retry":
+            cycle_state.current_phase = PEEPhase.EVALUATING  # Will skip to execute
+            cycle_state.execution_results = []
+            
+        elif retry_strategy == "monitoring_retry":
+            cycle_state.current_phase = PEEPhase.EXECUTING  # Will skip to monitoring
+            # Keep all state - just re-verify results
     
     async def _create_plan(
         self,
@@ -1590,7 +1882,7 @@ class PEECycleManager:
                 )
     
     def get_cycle_stats(self) -> Dict[str, Any]:
-        """Get PEE cycle performance statistics."""
+        """📊 Get enhanced PEE cycle performance statistics (Phase 2.2)."""
         success_rate = (
             self.successful_cycles / self.total_cycles 
             if self.total_cycles > 0 else 0.0
@@ -1601,12 +1893,159 @@ class PEECycleManager:
             "total_cycles": self.total_cycles,
             "successful_cycles": self.successful_cycles,
             "success_rate": f"{success_rate * 100:.1f}%",
+            "retry_success_rate": f"{self.retry_success_rate * 100:.1f}%",
             "average_cycle_time_ms": f"{self.average_cycle_time:.1f}",
             "active_cycles": len(self.active_cycles),
             "completed_cycles_history": len(self.completed_cycles),
+            "error_type_distribution": self.error_type_stats,
+            "phase_failure_distribution": {phase.value: count for phase, count in self.phase_failure_stats.items()},
+            "recovery_strategy_effectiveness": self.recovery_strategy_stats,
             "max_concurrent_cycles": self.max_concurrent_cycles,
             "automatic_retry_enabled": self.enable_automatic_retry
         }
+    
+    # 🔧 Phase 2.2: Enhanced Error Recovery Helper Methods
+    
+    def _is_circuit_breaker_open(self, error_type: str) -> bool:
+        """🛡️ Phase 2.2: Check if circuit breaker is open for error type."""
+        if error_type not in self.error_circuit_breaker:
+            return False
+            
+        breaker_data = self.error_circuit_breaker[error_type]
+        failure_count = breaker_data.get("failure_count", 0)
+        last_failure = breaker_data.get("last_failure_time")
+        
+        # Circuit breaker thresholds
+        failure_threshold = 5  # Open circuit after 5 consecutive failures
+        recovery_time_minutes = 10  # Try to recover after 10 minutes
+        
+        if failure_count >= failure_threshold:
+            if last_failure:
+                time_since_failure = (datetime.now() - last_failure).total_seconds() / 60
+                return time_since_failure < recovery_time_minutes
+            return True
+            
+        return False
+    
+    def _update_error_stats(self, error_type: str, failed_phase: PEEPhase) -> None:
+        """📊 Phase 2.2: Update error statistics for learning."""
+        # Update error type statistics
+        if error_type not in self.error_type_stats:
+            self.error_type_stats[error_type] = {"occurrences": 0, "retries": 0, "successes": 0}
+        self.error_type_stats[error_type]["occurrences"] += 1
+        
+        # Update phase failure statistics
+        if failed_phase not in self.phase_failure_stats:
+            self.phase_failure_stats[failed_phase] = 0
+        self.phase_failure_stats[failed_phase] += 1
+        
+        # Update circuit breaker
+        if error_type not in self.error_circuit_breaker:
+            self.error_circuit_breaker[error_type] = {"failure_count": 0, "last_failure_time": None}
+        
+        self.error_circuit_breaker[error_type]["failure_count"] += 1
+        self.error_circuit_breaker[error_type]["last_failure_time"] = datetime.now()
+        
+        self.logger.debug(f"📊 Error stats updated: {error_type} in {failed_phase.value} phase")
+    
+    def _update_retry_stats(self, retry_strategy: str, error_type: str) -> None:
+        """📈 Phase 2.2: Update retry strategy statistics."""
+        if retry_strategy not in self.recovery_strategy_stats:
+            self.recovery_strategy_stats[retry_strategy] = {"used": 0, "successes": 0, "error_types": {}}
+        
+        self.recovery_strategy_stats[retry_strategy]["used"] += 1
+        
+        # Track which error types use which strategies
+        if error_type not in self.recovery_strategy_stats[retry_strategy]["error_types"]:
+            self.recovery_strategy_stats[retry_strategy]["error_types"][error_type] = 0
+        self.recovery_strategy_stats[retry_strategy]["error_types"][error_type] += 1
+    
+    def _update_retry_success_rate(self) -> None:
+        """🎯 Phase 2.2: Update overall retry success rate."""
+        total_retried_cycles = sum(
+            stats["retries"] for stats in self.error_type_stats.values()
+        )
+        successful_retried_cycles = sum(
+            stats["successes"] for stats in self.error_type_stats.values()
+        )
+        
+        if total_retried_cycles > 0:
+            self.retry_success_rate = successful_retried_cycles / total_retried_cycles
+        else:
+            self.retry_success_rate = 0.0
+    
+    def _record_retry_success(self, error_type: str, retry_strategy: str) -> None:
+        """✅ Phase 2.2: Record successful retry for learning."""
+        # Update error type success
+        if error_type in self.error_type_stats:
+            self.error_type_stats[error_type]["successes"] += 1
+        
+        # Update retry strategy success
+        if retry_strategy in self.recovery_strategy_stats:
+            self.recovery_strategy_stats[retry_strategy]["successes"] += 1
+        
+        # Reset circuit breaker on success
+        if error_type in self.error_circuit_breaker:
+            self.error_circuit_breaker[error_type]["failure_count"] = 0
+            self.error_circuit_breaker[error_type]["last_failure_time"] = None
+        
+        # Update overall retry success rate
+        self._update_retry_success_rate()
+        
+        self.logger.info(f"✅ Retry success recorded: {retry_strategy} for {error_type}")
+    
+    def get_error_recovery_insights(self) -> Dict[str, Any]:
+        """🧠 Phase 2.2: Get insights about error patterns and recovery strategies."""
+        insights = {
+            "most_common_errors": sorted(
+                [(error, stats["occurrences"]) for error, stats in self.error_type_stats.items()],
+                key=lambda x: x[1], reverse=True
+            )[:5],
+            "most_problematic_phases": sorted(
+                [(phase.value, count) for phase, count in self.phase_failure_stats.items()],
+                key=lambda x: x[1], reverse=True
+            )[:3],
+            "most_effective_strategies": sorted(
+                [
+                    (strategy, stats["successes"] / max(stats["used"], 1))
+                    for strategy, stats in self.recovery_strategy_stats.items()
+                ],
+                key=lambda x: x[1], reverse=True
+            )[:3],
+            "circuit_breaker_status": {
+                error_type: {
+                    "status": "OPEN" if self._is_circuit_breaker_open(error_type) else "CLOSED",
+                    "failure_count": breaker["failure_count"],
+                    "last_failure": breaker["last_failure_time"].isoformat() if breaker["last_failure_time"] else None
+                }
+                for error_type, breaker in self.error_circuit_breaker.items()
+            }
+        }
+        
+        return insights
+    
+    def _determine_used_retry_strategy(self, cycle_state: PEECycleState) -> str:
+        """🔍 Phase 2.2: Determine which retry strategy was likely used based on cycle state."""
+        if not cycle_state.last_successful_phase:
+            return "full_restart"
+        
+        # Analyze which phases were preserved vs restarted
+        if cycle_state.plan and cycle_state.evaluation and cycle_state.execution_results:
+            # All phases completed - likely monitoring retry
+            return "monitoring_retry"
+        elif cycle_state.plan and cycle_state.evaluation:
+            # Plan and evaluation preserved - likely execute retry
+            return "execute_retry"
+        elif cycle_state.plan:
+            # Only plan preserved - likely evaluate retry
+            return "evaluate_retry"
+        else:
+            # Everything restarted - full restart or partial restart
+            error_category = getattr(cycle_state, 'error_category', 'unknown')
+            if error_category == "resources":
+                return "partial_restart"
+            else:
+                return "full_restart"
     
     def get_recent_cycles(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Get recent cycle summaries."""

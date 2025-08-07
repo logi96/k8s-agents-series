@@ -6,9 +6,27 @@ Policy analysis and management for NetworkPolicies, PodSecurityPolicies, OPA pol
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum
 from typing import Any, Dict, List, Optional
 
 from ..shared.cluster_state_models import ClusterState
+
+
+class PolicyType(Enum):
+    """Policy type enumeration."""
+    NETWORK_POLICY = "network_policy"
+    POD_SECURITY_POLICY = "pod_security_policy"
+    ADMISSION_CONTROLLER = "admission_controller"
+    RESOURCE_QUOTA = "resource_quota"
+    RBAC = "rbac"
+
+
+class PolicyEnforcement(Enum):
+    """Policy enforcement level."""
+    ENFORCE = "enforce"
+    AUDIT = "audit"
+    WARN = "warn"
+    DISABLED = "disabled"
 
 
 @dataclass

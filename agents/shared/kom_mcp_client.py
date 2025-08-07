@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+import subprocess
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -25,10 +26,15 @@ class KomMCPClient:
     
     Go 기반 kom MCP 서버와 통신하여 50개 built-in DevOps 도구를 사용합니다.
     kom 공식 MCP 서버 지원: https://mcpservers.org/servers/weibaohui/kom
+    
+    Phase 2.2: Context Manager 패턴으로 지속적 프로세스 관리 구현.
     """
     
     def __init__(self) -> None:
-        """kom MCP 클라이언트 초기화."""
+        """kom MCP 클라이언트 초기화.
+        
+        Phase 2.2: Context Manager 패턴 및 지속적 프로세스 관리 추가.
+        """
         self.logger = logging.getLogger(__name__)
         self.project_root = Path(__file__).parent.parent.parent
         self.mcp_config_path = self.project_root / "config" / "mcp-servers.json"
@@ -36,11 +42,16 @@ class KomMCPClient:
         self.sse_port = 9096
         self.stdio_mode = True
         
-        # 재시도 메커니즘 설정 (KubernetesMCPClient와 동일)
-        self.timeout_seconds = 30
+        # Phase 2.2: 지속적 프로세스 관리
+        self.process: subprocess.Popen | None = None
+        self._process_ready = False
+        self.request_id_counter = 0
+        
+        # 재시도 메커니즘 설정 (Go 서버 초기화를 고려하여 증가)
+        self.timeout_seconds = 45  # Go 서버 초기화를 고려하여 증가
         self.retry_count = 3
-        self.retry_delay = 1.0
-        self.max_retry_delay = 8.0
+        self.retry_delay = 2.0  # 초기 지연 시간 증가
+        self.max_retry_delay = 16.0  # 최대 지연 시간 증가
         
         # 에러 분류기
         self.error_classifier = get_error_classifier()
@@ -96,6 +107,134 @@ class KomMCPClient:
                 context={"operation": "load_kom_config", "config_path": str(self.mcp_config_path)}
             )
             raise create_typed_exception(error_info)
+    
+    async def __aenter__(self):
+        """Context Manager 진입 - MCP 서버 프로세스 시작."""
+        await self._start_server()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        """Context Manager 종료 - MCP 서버 프로세스 종료."""
+        await self._stop_server()
+
+    async def _start_server(self) -> None:
+        """kom MCP 서버 프로세스 시작 및 초기화."""
+        if self.process and self.process.poll() is None:
+            return  # 이미 실행 중
+
+        try:
+            self.logger.info(f"Starting kom MCP server: {self.kom_binary_path}")
+            
+            # subprocess.Popen으로 지속적 프로세스 생성
+            self.process = subprocess.Popen(
+                [str(self.kom_binary_path)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=self.env,
+                text=True,  # 텍스트 모드 활성화
+                bufsize=0   # 버퍼링 없이 즉시 처리
+            )
+            
+            # MCP 서버 초기화 대기 및 확인
+            await self._initialize_server()
+            
+        except Exception as e:
+            error_info = classify_and_create_error_info(
+                f"Failed to start kom MCP server: {str(e)}",
+                context={"operation": "start_server", "binary_path": str(self.kom_binary_path)}
+            )
+            raise create_typed_exception(error_info)
+
+    async def _stop_server(self) -> None:
+        """kom MCP 서버 프로세스 안전 종료."""
+        if self.process:
+            try:
+                self.process.terminate()
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+            except Exception as e:
+                self.logger.warning(f"Error stopping kom MCP server: {e}")
+            finally:
+                self.process = None
+                self._process_ready = False
+
+    async def _initialize_server(self) -> None:
+        """kom MCP 서버 초기화 및 준비 상태 확인."""
+        init_request = {
+            "jsonrpc": "2.0",
+            "id": self._next_request_id(),
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "clientInfo": {
+                    "name": "kom-python-client",
+                    "version": "1.0.0"
+                }
+            }
+        }
+        
+        # 초기화 요청 전송 및 응답 확인
+        response = await self._send_request_to_process(init_request, timeout=30.0)
+        if "error" in response:
+            raise MCPClientError(f"kom MCP server initialization failed: {response['error']}")
+        
+        self._process_ready = True
+        self.logger.info("kom MCP server initialized successfully")
+
+    def _next_request_id(self) -> int:
+        """다음 요청 ID 생성."""
+        self.request_id_counter += 1
+        return self.request_id_counter
+
+    async def _send_request_to_process(self, request: Dict[str, Any], timeout: float = 30.0) -> Dict[str, Any]:
+        """지속적 프로세스에 요청 전송."""
+        if not self.process or self.process.poll() is not None:
+            raise MCPClientError("kom MCP server process is not running")
+
+        try:
+            # 요청 전송
+            request_json = json.dumps(request) + "\n"
+            self.process.stdin.write(request_json)
+            self.process.stdin.flush()  # 즉시 플러시
+
+            self.logger.debug(f"Sent kom MCP request: {request}")
+
+            # 비동기 응답 읽기
+            response_line = await asyncio.wait_for(
+                self._read_response(),
+                timeout=timeout
+            )
+
+            response = json.loads(response_line.strip())
+            self.logger.debug(f"Received kom MCP response: {response}")
+
+            return response
+
+
+        except Exception as e:
+            error_info = classify_and_create_error_info(
+                f"kom MCP communication error: {str(e)}",
+                context={"operation": "send_request", "error_type": type(e).__name__}
+            )
+            raise create_typed_exception(error_info)
+
+    async def _read_response(self) -> str:
+        """kom MCP 서버에서 비동기적으로 응답 읽기."""
+        if not self.process:
+            raise MCPClientError("No active kom MCP server process")
+            
+        # 비동기적으로 stdout에서 한 줄 읽기
+        loop = asyncio.get_event_loop()
+        response = await loop.run_in_executor(None, self.process.stdout.readline)
+        
+        if not response:
+            raise MCPClientError("kom MCP server closed connection")
+            
+        return response
     
     async def test_connection(self) -> Dict[str, Any]:
         """kom MCP 서버 연결 테스트."""
@@ -360,7 +499,7 @@ class KomMCPClient:
         return classifier.RETRY_RECOMMENDED.get(error_type, False)
     
     async def _send_kom_mcp_request(self, request: Dict[str, Any]) -> Dict[str, Any]:
-        """kom MCP 서버에 요청 전송 (stdio 모드)."""
+        """kom MCP 서버에 요청 전송 (Context Manager의 지속적 프로세스 사용)."""
         try:
             if not self.kom_binary_path:
                 error_info = classify_and_create_error_info(
@@ -369,82 +508,27 @@ class KomMCPClient:
                 )
                 raise create_typed_exception(error_info)
 
-            # kom MCP 서버 프로세스 실행
-            proc = await asyncio.create_subprocess_exec(
-                str(self.kom_binary_path),
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=self.env
-            )
+            # Phase 2.2: Context Manager의 지속적 프로세스 사용
+            # ❌ 기존: 매번 새로운 subprocess 생성 (타임아웃 원인)
+            # ✅ 수정: Context Manager의 self.process 사용
+            if not self.process or self.process.poll() is not None:
+                raise MCPClientError("kom MCP server process not initialized. Use 'async with' context manager.")
 
-            # JSON-RPC 요청 전송
-            request_json = json.dumps(request).encode() + b"\n"
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(input=request_json), timeout=30.0
-            )
+            return await self._send_request_to_process(request, timeout=self.timeout_seconds)
 
-            if stderr:
-                self.logger.warning(f"kom MCP server stderr: {stderr.decode()}")
-
-            if not stdout:
-                error_info = classify_and_create_error_info(
-                    "No response from kom MCP server",
-                    context={"operation": "send_kom_mcp_request", "request": request}
-                )
-                raise create_typed_exception(error_info)
-
-            # 응답 파싱
-            response_text = stdout.decode().strip()
-            if not response_text:
-                error_info = classify_and_create_error_info(
-                    "Empty response from kom MCP server",
-                    context={"operation": "send_kom_mcp_request", "request": request}
-                )
-                raise create_typed_exception(error_info)
-
-            response: Dict[str, Any] = json.loads(response_text)
-
-            # 에러 응답 처리
-            if "error" in response:
-                error_info = response["error"]
-                error_message = f"kom MCP server error: {error_info.get('message', 'Unknown error')}"
-                error_context = {
-                    "operation": "send_kom_mcp_request", 
-                    "request": request,
-                    "server_error": error_info
-                }
-                classified_error = classify_and_create_error_info(error_message, context=error_context)
-                raise create_typed_exception(classified_error)
-
-            return response
-
-        except asyncio.TimeoutError:
-            if proc:
-                proc.terminate()
-                await proc.wait()
-            error_info = classify_and_create_error_info(
-                "kom MCP request timeout",
-                context={"operation": "send_kom_mcp_request", "request": request, "timeout": 30.0}
-            )
-            raise create_typed_exception(error_info)
-
-        except json.JSONDecodeError as e:
-            error_info = classify_and_create_error_info(
-                f"Invalid JSON response from kom: {str(e)}",
-                context={"operation": "send_kom_mcp_request", "request": request, "response_text": response_text}
-            )
-            raise create_typed_exception(error_info)
-
+        except MCPClientError:
+            # 이미 분류된 에러는 그대로 재발생
+            raise
         except Exception as e:
-            if proc:
-                proc.terminate()  
-                await proc.wait()
             error_info = classify_and_create_error_info(
                 f"kom MCP request failed: {str(e)}",
                 context={"operation": "send_kom_mcp_request", "request": request, "error_type": type(e).__name__}
             )
             raise create_typed_exception(error_info)
+
+
+
+
     
     def _generate_multi_cluster_recommendations(self, 
                                                cluster_info: Dict[str, Any],
@@ -488,3 +572,36 @@ class KomMCPClient:
                 recommendations.append("현재 클러스터 상태가 정상적으로 보입니다.")
         
         return recommendations
+    
+    async def get_cluster_health(self) -> Dict[str, Any]:
+        """kom MCP 서버를 통해 클러스터 헬스 정보 수집."""
+        try:
+            result = await self._execute_with_retry(
+                "kom 클러스터 헬스 체크",
+                self._raw_get_cluster_health
+            )
+            
+            return {
+                "status": "success",
+                "node_health_score": result.get("result", {}).get("node_health_score", 0.0),
+                "pod_health_score": result.get("result", {}).get("pod_health_score", 0.0),
+                "resource_score": result.get("result", {}).get("resource_utilization_score", 0.0),
+                "error_rate": result.get("result", {}).get("error_rate", 0.0),
+                "warning_count": result.get("result", {}).get("warning_count", 0),
+                "critical_issues": result.get("result", {}).get("critical_issues", []),
+                "recommendations": result.get("result", {}).get("recommendations", [])
+            }
+
+        except Exception as e:
+            self.logger.error(f"Failed to get cluster health: {str(e)}")
+            error_info = classify_and_create_error_info(
+                str(e),
+                context={"operation": "get_cluster_health"}
+            )
+            return {"status": "error", "error": str(e)}
+    
+    async def _raw_get_cluster_health(self) -> Dict[str, Any]:
+        """실제 클러스터 헬스 체크 실행."""
+        return await self._send_kom_mcp_request(
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "cluster_health", "arguments": {}}}
+        )

@@ -357,6 +357,59 @@ class FluentBitMCPServer:
         pass
 ```
 
+#### **1.2.3 VictoriaMetrics 배포 모니터링 통합**
+```python
+# agents/deployment_agent/deployment_metrics_monitor.py
+class DeploymentMetricsMonitor:
+    """배포 메트릭 모니터링 (VictoriaMetrics 연동)"""
+    
+    async def monitor_deployment_health(
+        self,
+        app_name: str,
+        deployment_id: str,
+        health_check_duration: str = "5m"
+    ) -> Dict[str, Any]:
+        """배포 후 헬스체크 모니터링"""
+        pass
+    
+    async def track_deployment_performance(
+        self,
+        app_name: str,
+        baseline_duration: str = "24h"
+    ) -> Dict[str, Any]:
+        """배포 전후 성능 비교 분석"""
+        pass
+    
+    async def detect_deployment_anomalies(
+        self,
+        app_name: str,
+        anomaly_threshold: float = 2.0
+    ) -> Dict[str, Any]:
+        """배포 관련 이상 패턴 탐지 (응답시간, 에러율 등)"""
+        pass
+    
+    async def calculate_deployment_success_metrics(
+        self,
+        time_range: str = "7d"
+    ) -> Dict[str, Any]:
+        """배포 성공률 및 MTTR 메트릭 계산"""
+        pass
+    
+    async def monitor_rollback_triggers(
+        self,
+        app_name: str,
+        error_rate_threshold: float = 5.0
+    ) -> Dict[str, Any]:
+        """자동 롤백 트리거 조건 모니터링"""
+        pass
+```
+
+**배포 모니터링 통합 이점**:
+- **배포 품질 추적**: 배포 성공률, MTTR, 변경 실패율 등 DORA 메트릭 수집
+- **성능 회귀 탐지**: 배포 전후 응답시간/처리량 비교로 성능 저하 즉시 감지
+- **자동 롤백 트리거**: 에러율 급증, 응답시간 증가 시 자동 롤백 결정 지원
+- **배포 리스크 예측**: 과거 배포 패턴 분석으로 배포 리스크 사전 평가
+
 ### 1.3 배포 전략 및 패턴
 
 #### **1.3.1 배포 전략 관리**

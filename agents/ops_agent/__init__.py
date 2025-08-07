@@ -50,9 +50,8 @@ class OpsAgent(K8sBaseAgent):
         capabilities = [
             K8sTaskType.OPERATIONS,
             K8sTaskType.MONITORING,
-            K8sTaskType.TROUBLESHOOTING,
-            K8sTaskType.OPTIMIZATION,
-            K8sTaskType.SCALING
+            K8sTaskType.LOG_ANALYSIS  # TROUBLESHOOTING → LOG_ANALYSIS
+            # OPTIMIZATION, SCALING 제거: K8sTaskType에 없음 (OPERATIONS에 포함됨)
         ]
         
         super().__init__(name="OpsAgent", capabilities=capabilities)

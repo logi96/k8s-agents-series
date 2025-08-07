@@ -169,13 +169,12 @@ class MCPStateCollector:
         )
         
         # Define collection tasks for parallel execution
+        # Phase 1: Only include actually implemented MCP servers (verified in third-party/)
         collection_tasks = [
-            ("kubernetes", self._collect_kubernetes_data()),
-            ("prometheus", self._collect_prometheus_data()),
-            ("kom", self._collect_kom_data()),
-            ("fluentbit", self._collect_fluentbit_data()),
-            ("kubescape", self._collect_kubescape_data()),
-            ("argocd", self._collect_argocd_data()),
+            ("kubernetes", self._collect_kubernetes_data()),      # ✅ Implemented - mcp-server-kubernetes/dist/index.js
+            ("kom", self._collect_kom_data()),                    # ✅ Implemented - kom/kom/main
+            ("kubescape", self._collect_kubescape_data()),        # ✅ Implemented - kubescope_mcp/kubescape-mcp-server/kubescape-mcp-server  
+            ("victoriametrics", self._collect_victoriametrics_data()),  # ✅ Implemented - mcp-victoriametrics/mcp-victoriametrics
         ]
         
         # Execute all collections in parallel with timeout
@@ -200,24 +199,26 @@ class MCPStateCollector:
         return cluster_state
     
     async def _collect_kubernetes_data(self) -> Dict[str, Any]:
-        """Collect data from kubernetes-mcp-server."""
+        """Collect data from kubernetes-mcp-server (Context Manager 패턴 사용)."""
         try:
-            # Collect nodes, pods, and namespaces in parallel
-            nodes_task = self.k8s_client.list_nodes()
-            pods_task = self.k8s_client.list_pods("default")  # Start with default namespace
-            namespaces_task = self.k8s_client.list_namespaces()
-            
-            nodes_result, pods_result, namespaces_result = await asyncio.wait_for(
-                asyncio.gather(nodes_task, pods_task, namespaces_task),
-                timeout=self.collection_timeout
-            )
-            
-            return {
-                "nodes": nodes_result,
-                "pods": pods_result,
-                "namespaces": namespaces_result
-            }
-            
+            # Phase 2.2: Context Manager 패턴으로 지속적 프로세스 관리
+            async with self.k8s_client as k8s:
+                # Collect nodes, pods, and namespaces in parallel
+                nodes_task = k8s.list_nodes()
+                pods_task = k8s.list_pods("default")  # Start with default namespace
+                namespaces_task = k8s.list_namespaces()
+                
+                nodes_result, pods_result, namespaces_result = await asyncio.wait_for(
+                    asyncio.gather(nodes_task, pods_task, namespaces_task),
+                    timeout=self.collection_timeout
+                )
+                
+                return {
+                    "nodes": nodes_result,
+                    "pods": pods_result,
+                    "namespaces": namespaces_result
+                }
+                
         except asyncio.TimeoutError:
             raise Exception("Kubernetes MCP server timeout")
         except Exception as e:
@@ -255,27 +256,29 @@ class MCPStateCollector:
             raise Exception(f"Prometheus MCP server error: {str(e)}")
     
     async def _collect_kom_data(self) -> Dict[str, Any]:
-        """Collect data from kom-mcp-server."""
+        """Collect data from kom-mcp-server (Context Manager 패턴 사용)."""
         try:
-            # Use kom client for cluster health
-            health_result = await asyncio.wait_for(
-                self.kom_client.get_cluster_health(),
-                timeout=self.collection_timeout
-            )
-            
-            return {
-                "cluster_health": {
-                    "cluster_status": health_result.get("status", "unknown"),
-                    "node_health_score": health_result.get("node_health_score", 0.0),
-                    "pod_health_score": health_result.get("pod_health_score", 0.0),
-                    "resource_utilization_score": health_result.get("resource_score", 0.0),
-                    "error_rate": health_result.get("error_rate", 0.0),
-                    "warning_count": health_result.get("warning_count", 0),
-                    "critical_issues": health_result.get("critical_issues", []),
-                    "recommendations": health_result.get("recommendations", [])
+            # Phase 2.2: Context Manager 패턴으로 지속적 프로세스 관리
+            async with self.kom_client as kom:
+                # Use kom client for cluster health
+                health_result = await asyncio.wait_for(
+                    kom.get_cluster_health(),
+                    timeout=self.collection_timeout
+                )
+                
+                return {
+                    "cluster_health": {
+                        "cluster_status": health_result.get("status", "unknown"),
+                        "node_health_score": health_result.get("node_health_score", 0.0),
+                        "pod_health_score": health_result.get("pod_health_score", 0.0),
+                        "resource_utilization_score": health_result.get("resource_score", 0.0),
+                        "error_rate": health_result.get("error_rate", 0.0),
+                        "warning_count": health_result.get("warning_count", 0),
+                        "critical_issues": health_result.get("critical_issues", []),
+                        "recommendations": health_result.get("recommendations", [])
+                    }
                 }
-            }
-            
+                
         except asyncio.TimeoutError:
             raise Exception("KOM MCP server timeout")
         except Exception as e:
@@ -317,40 +320,49 @@ class MCPStateCollector:
             raise Exception(f"FluentBit MCP server error: {str(e)}")
     
     async def _collect_kubescape_data(self) -> Dict[str, Any]:
-        """Collect data from kubescape-mcp-server."""
+        """Collect data from kubescape-mcp-server (실제 MCP 서버 통신)."""
         try:
-            # Mock kubescape data for now - will be implemented with actual kubescape MCP
-            await asyncio.sleep(0.2)  # Simulate scan time
+            # Real kubescape MCP client communication
+            from mcp_wrappers.kubescape_mcp.client import KubescapeMCPClient
             
-            return {
-                "overall_security_score": 85.5,
-                "critical_security_issues": [
-                    "Container running as root in namespace default",
-                    "Missing network policies in production namespace"
-                ],
-                "security_scans": [
-                    {
-                        "resource_name": "nginx-deployment",
-                        "resource_type": "Deployment",
-                        "namespace": "default",
+            async with KubescapeMCPClient() as kubescape_client:
+                # Get cluster security scan
+                security_scan = await kubescape_client.scan_cluster(
+                    target="cluster",
+                    framework="nsa",
+                    output="summary"
+                )
+                
+                # Get compliance check
+                compliance_result = await kubescape_client.check_compliance(
+                    framework="nsa"
+                )
+                
+                return {
+                    "overall_security_score": security_scan.risk_score,
+                    "critical_security_issues": security_scan.top_issues,
+                    "security_scans": [{
+                        "resource_name": "cluster-scan",
+                        "resource_type": "Cluster",
+                        "namespace": "cluster-wide", 
                         "scan_timestamp": datetime.now(),
-                        "total_vulnerabilities": 5,
+                        "total_vulnerabilities": security_scan.failed_resources,
                         "vulnerabilities_by_severity": {
-                            "critical": 1,
-                            "high": 2,
-                            "medium": 2,
+                            "critical": compliance_result.critical_failures.__len__(),
+                            "high": max(0, compliance_result.failed_controls - compliance_result.critical_failures.__len__()),
+                            "medium": 0,
                             "low": 0
                         },
-                        "compliance_score": 75.0,
-                        "failed_controls": [
-                            "Container images should not run as root",
-                            "CPU and memory limits should be set"
-                        ]
-                    }
-                ]
-            }
-            
+                        "compliance_score": compliance_result.compliance_score,
+                        "failed_controls": compliance_result.critical_failures
+                    }]
+                }
+                
+        except ImportError as e:
+            self.logger.error("KubescapeMCPClient not available - Mock/Fallback data forbidden")
+            raise Exception(f"Kubescape MCP client import failed: {str(e)}")
         except Exception as e:
+            self.logger.error(f"Kubescape MCP server communication failed: {str(e)} - No fallback allowed")
             raise Exception(f"Kubescape MCP server error: {str(e)}")
     
     async def _collect_argocd_data(self) -> Dict[str, Any]:
@@ -380,26 +392,136 @@ class MCPStateCollector:
         except Exception as e:
             raise Exception(f"ArgoCD MCP server error: {str(e)}")
     
+    async def _collect_victoriametrics_data(self) -> Dict[str, Any]:
+        """Collect data from victoriametrics-mcp-server."""
+        try:
+            # Real VictoriaMetrics data collection through community MCP server
+            import aiohttp
+            
+            vm_mcp_url = "http://localhost:8080/mcp"  # VictoriaMetrics MCP server
+            current_time = datetime.now()
+            
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.collection_timeout)) as session:
+                # Step 1: Initialize MCP connection and get session ID
+                init_request = {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}},
+                        "clientInfo": {
+                            "name": "k8s-agents-vm-client",
+                            "version": "1.0.0"
+                        }
+                    }
+                }
+                
+                session_id = None
+                try:
+                    async with session.post(vm_mcp_url, json=init_request) as response:
+                        if response.status == 200:
+                            init_data = await response.json()
+                            session_id = response.headers.get('Mcp-Session-Id')
+                            self.logger.debug(f"VM MCP initialized, session ID: {session_id}")
+                        else:
+                            self.logger.error(f"VM MCP initialization failed with status {response.status}")
+                            raise Exception(f"VictoriaMetrics MCP initialization failed: {response.status}")
+                
+                    if not session_id:
+                        raise Exception("No session ID received from VictoriaMetrics MCP server")
+                
+                    # Step 2: Query VM MCP server for actual metrics using session ID
+                    headers = {"Mcp-Session-Id": session_id}
+                    
+                    # Get basic connectivity metrics first
+                    query_request = {
+                        "jsonrpc": "2.0", 
+                        "id": 2,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "query",
+                            "arguments": {
+                                "query": "up",  # Basic connectivity query
+                                "time": current_time.isoformat()
+                            }
+                        }
+                    }
+                    
+                    async with session.post(vm_mcp_url, json=query_request, headers=headers) as response:
+                        if response.status == 200:
+                            vm_data = await response.json()
+                            # Parse actual VictoriaMetrics response
+                            return self._parse_vm_mcp_response(vm_data, current_time)
+                        else:
+                            response_text = await response.text()
+                            self.logger.error(f"VM MCP query failed with status {response.status}: {response_text}")
+                            raise Exception(f"VictoriaMetrics MCP query failed: {response.status}")
+                            
+                except aiohttp.ClientConnectorError as e:
+                    self.logger.error(f"Cannot connect to VictoriaMetrics MCP server (localhost:8080): {str(e)} - No fallback allowed")
+                    raise Exception("VictoriaMetrics MCP server connection failed")
+                except asyncio.TimeoutError:
+                    self.logger.error("VictoriaMetrics MCP server timeout - No fallback allowed")
+                    raise Exception("VictoriaMetrics MCP server timeout")
+            
+        except ImportError:
+            self.logger.error("aiohttp not available - Mock/Fallback data forbidden")
+            raise Exception("aiohttp dependency missing for VictoriaMetrics MCP client")
+        except Exception as e:
+            self.logger.error(f"VictoriaMetrics collection error: {str(e)} - No fallback allowed")
+            raise Exception(f"VictoriaMetrics MCP server error: {str(e)}")
+    
+    def _parse_vm_mcp_response(self, vm_data: Dict[str, Any], timestamp: datetime) -> Dict[str, Any]:
+        """Parse actual VictoriaMetrics MCP response - No fallback allowed."""
+        try:
+            # Parse real VM MCP response structure
+            if "result" in vm_data and vm_data["result"]:
+                result_data = vm_data["result"]
+                
+                # Extract actual VM data from MCP response
+                return {
+                    "time_series_metrics": result_data.get("metrics", []),
+                    "performance_trends": result_data.get("trends", []),
+                    "alerts": result_data.get("alerts", []),
+                    "storage_retention": result_data.get("storage", {}),
+                    "_integration_status": "success"
+                }
+            else:
+                raise Exception("Invalid VictoriaMetrics MCP response structure")
+                
+        except Exception as e:
+            self.logger.error(f"Failed to parse VictoriaMetrics MCP response: {str(e)} - No fallback allowed")
+            raise Exception(f"VictoriaMetrics MCP response parsing failed: {str(e)}")
+    
     def _merge_collection_result(
         self, 
         cluster_state: ClusterState, 
         mcp_name: str, 
         result: Dict[str, Any]
     ) -> None:
-        """Merge collection result into cluster state."""
+        """Merge collection result into cluster state.
+        
+        Phase 1: Only merge data from actually implemented MCP servers.
+        """
         try:
             if mcp_name == "kubernetes":
                 self._merge_kubernetes_data(cluster_state, result)
-            elif mcp_name == "prometheus":
-                self._merge_prometheus_data(cluster_state, result)
             elif mcp_name == "kom":
                 self._merge_kom_data(cluster_state, result)
-            elif mcp_name == "fluentbit":
-                self._merge_fluentbit_data(cluster_state, result)
             elif mcp_name == "kubescape":
                 self._merge_kubescape_data(cluster_state, result)
-            elif mcp_name == "argocd":
-                self._merge_argocd_data(cluster_state, result)
+            elif mcp_name == "victoriametrics":
+                self._merge_victoriametrics_data(cluster_state, result)
+            # Phase 2/3 planned mergers (not implemented yet):
+            # elif mcp_name == "prometheus":
+            #     self._merge_prometheus_data(cluster_state, result)
+            # elif mcp_name == "fluentbit":
+            #     self._merge_fluentbit_data(cluster_state, result)
+            # elif mcp_name == "argocd":
+            #     self._merge_argocd_data(cluster_state, result)
+            else:
+                self.logger.warning(f"No merger implemented for MCP client: {mcp_name}")
                 
         except Exception as e:
             self.logger.error(f"Failed to merge {mcp_name} data: {str(e)}")
@@ -464,6 +586,36 @@ class MCPStateCollector:
             cluster_state.deployments.append(DeploymentInfo(**deployment_data))
         
         cluster_state.failed_deployments = data.get("failed_deployments", [])
+    
+    def _merge_victoriametrics_data(self, cluster_state: ClusterState, data: Dict[str, Any]) -> None:
+        """Merge VictoriaMetrics MCP data."""
+        # Merge time-series metrics into cluster state
+        for ts_metric in data.get("time_series_metrics", []):
+            metric_data = MetricData(
+                name=ts_metric.get("metric_name"),
+                value=ts_metric.get("value"),
+                unit=ts_metric.get("unit"),
+                timestamp=ts_metric.get("timestamp"),
+                labels=ts_metric.get("labels", {})
+            )
+            cluster_state.metrics.append(metric_data)
+        
+        # Store performance trends for analysis
+        cluster_state.performance_trends = data.get("performance_trends", [])
+        
+        # Merge VictoriaMetrics alerts
+        cluster_state.vm_alerts = data.get("alerts", [])
+        
+        # Store storage and retention info
+        cluster_state.vm_storage_info = data.get("storage_retention", {})
+        
+        # Update cluster-level metrics with VM data (more accurate than mock data)
+        for metric in data.get("time_series_metrics", []):
+            metric_name = metric.get("metric_name", "")
+            if "cpu_utilization" in metric_name:
+                cluster_state.cluster_cpu_usage = metric.get("value", 0.0)
+            elif "memory_utilization" in metric_name:
+                cluster_state.cluster_memory_usage = metric.get("value", 0.0)
     
     def _parse_node_info(self, node_data: Dict[str, Any]) -> NodeInfo:
         """Parse node information from Kubernetes API data."""

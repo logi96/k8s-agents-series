@@ -1,0 +1,118 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: simple-mcp-server
+  namespace: k8s-ops-test
+data:
+  server.js: |
+    const http = require('http');
+    const port = process.env.PORT || 8080;
+
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      
+      if (req.url === '/health') {
+        res.end(JSON.stringify({ 
+          status: 'healthy', 
+          service: 'simple-mcp-test',
+          timestamp: new Date().toISOString()
+        }));
+      } else if (req.url === '/mcp/tools') {
+        res.end(JSON.stringify({
+          tools: [
+            { name: 'kubectl_get', description: 'Get Kubernetes resources' },
+            { name: 'kubectl_describe', description: 'Describe Kubernetes resources' }
+          ]
+        }));
+      } else {
+        res.end(JSON.stringify({ 
+          message: 'Simple MCP Test Server', 
+          paths: ['/health', '/mcp/tools'] 
+        }));
+      }
+    });
+
+    server.listen(port, () => {
+      console.log(`Simple MCP Test Server running on port ${port}`);
+    });
+
+    // Graceful shutdown
+    process.on('SIGTERM', () => {
+      console.log('Received SIGTERM, shutting down gracefully...');
+      server.close(() => {
+        process.exit(0);
+      });
+    });
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: simple-mcp-test
+  namespace: k8s-ops-test
+  labels:
+    app: simple-mcp-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: simple-mcp-test
+  template:
+    metadata:
+      labels:
+        app: simple-mcp-test
+    spec:
+      serviceAccountName: kubernetes-mcp-server  # 재사용
+      containers:
+      - name: simple-mcp-server
+        image: node:22-alpine
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: PORT
+          value: "8080"
+        command: ["node", "/app/server.js"]
+        volumeMounts:
+        - name: server-code
+          mountPath: /app
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "128Mi"
+            cpu: "200m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: server-code
+        configMap:
+          name: simple-mcp-server
+          defaultMode: 0755
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: simple-mcp-test
+  namespace: k8s-ops-test
+  labels:
+    app: simple-mcp-test
+spec:
+  type: ClusterIP
+  selector:
+    app: simple-mcp-test
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+    protocol: TCP

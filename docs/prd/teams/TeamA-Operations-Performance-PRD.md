@@ -14,7 +14,7 @@
 ### 주요 책임 영역
 - **🧠 MasterOrchestrator**: 자연어 쿼리 분류 및 Agent 라우팅 (Critical Path)
 - **⚡ OpsAgent**: 성능 분석, 비용 최적화, 리소스 스케일링
-- **🔌 MCP Integration**: kom-sdk, kubernetes-mcp-server 구현 (Phase 1), prometheus MCP 서버 (Phase 2 계획)
+- **🔌 MCP Integration**: kom-sdk, kubernetes-mcp-server 구현 (Phase 1), VictoriaMetrics MCP 서버 (Phase 2 계획)
 - **🏗️ 공통 인프라**: 로깅, 메트릭, CLI/API 기본 구조
 
 ### Critical Path 중요성
@@ -271,7 +271,7 @@ class ScalingAdvisor:
 
 > **📖 세부 구현 가이드**: 
 > - [kom-sdk 통합 가이드](../../k8s-agents-series/mcp-integration/01-kom-sdk-integration.md) - 핵심 K8s 운영 도구 통합
-> - [Prometheus 통합 가이드](../../k8s-agents-series/mcp-integration/02-prometheus-integration.md) - 메트릭 수집 및 모니터링
+> - [VictoriaMetrics 통합 가이드](../../plan/active/victoriametrics-mcp-integration.md) - AI 기반 메트릭 수집 및 이상 탐지
 > - [MCP 패턴 가이드](../../k8s-agents-series/mcp-integration/06-mcp-patterns.md) - MCP 통합 베스트 프랙티스
 
 #### **1.3.1 kom-sdk MCP 서버**
@@ -314,39 +314,50 @@ class KomSDKMCPServer:
         pass
 ```
 
-#### **1.3.2 prometheus MCP 서버**
+#### **1.3.2 VictoriaMetrics MCP 서버**
 ```python
-# mcp_wrappers/prometheus_mcp/server.py
-class PrometheusMCPServer:
-    """Prometheus MCP 서버 (TeamA 구현)"""
+# agents/shared/victoriametrics_mcp_client.py
+class VictoriaMetricsMCPClient:
+    """VictoriaMetrics MCP 클라이언트 (TeamA 구현)"""
     
     async def query_metrics(
         self,
-        query: str,
-        start_time: str = None,
-        end_time: str = None
+        promql_query: str,
+        use_cache: bool = True
     ) -> Dict[str, Any]:
-        """Prometheus 메트릭 쿼리"""
+        """PromQL 메트릭 쿼리 (캐싱 지원)"""
         pass
     
-    async def get_alerts(
+    async def detect_anomalies(
         self,
-        state: str = None,
-        severity: str = None
+        metric_pattern: str,
+        z_score_threshold: float = 3.0
     ) -> Dict[str, Any]:
-        """알림 목록 조회"""
+        """AI 기반 이상 탐지 (Z-score 방식)"""
         pass
     
-    async def query_range(
+    async def predict_capacity(
         self,
-        query: str,
-        start: str,
-        end: str,
-        step: str
+        resource_type: str,
+        prediction_days: int = 3
     ) -> Dict[str, Any]:
-        """범위 쿼리 실행"""
+        """용량 계획 및 예측 분석"""
+        pass
+    
+    async def get_performance_insights(
+        self,
+        service_name: str,
+        time_range: str = "1h"
+    ) -> Dict[str, Any]:
+        """서비스 성능 통찰 및 권장사항"""
         pass
 ```
+
+**VictoriaMetrics 통합 이점**:
+- **비용 효율**: Prometheus 대비 10배 메모리 절약, 7일 보관으로 75% 스토리지 비용 절감
+- **성능 향상**: 쿼리 응답 속도 3배 향상, 압축률 샘플당 1바이트
+- **AI 기능**: 통계적 이상 탐지, 3일 예측 분석, 자동 스케일링 권장
+- **MVP 최적화**: 과도한 기능 없이 핵심 모니터링 요구사항만 충족
 
 ---
 
@@ -570,7 +581,7 @@ Day 1-2: 프로젝트 설정
 Day 3-4: MCP 클라이언트 구현  
   - [ ] 공통 MCPClient 클래스 구현
   - [ ] kom-sdk MCP 서버 기본 구조
-  - [ ] prometheus MCP 서버 기본 구조
+  - [ ] VictoriaMetrics MCP 클라이언트 기본 구조
   - [ ] MCP 통신 테스트
   
 Day 5-7: MasterOrchestrator 기본 구현
@@ -586,7 +597,7 @@ Day 8-10: OpsAgent 기본 구조
   - [ ] OpsAgent 클래스 구현 (BaseAgent 상속)
   - [ ] PerformanceAnalyzer 기본 구현
   - [ ] kom-sdk MCP 연동 테스트
-  - [ ] prometheus MCP 연동 테스트
+  - [ ] VictoriaMetrics MCP 연동 테스트
   
 Day 11-12: 성능 분석 기능
   - [ ] 리소스 사용률 분석 알고리즘
@@ -705,9 +716,9 @@ class TestMCPIntegration:
         assert "data" in result
     
     @pytest.mark.asyncio
-    async def test_prometheus_mcp_query(self):
-        """Prometheus MCP 쿼리 테스트"""
-        client = MCPClient("localhost:50052", "prometheus")
+    async def test_victoriametrics_mcp_query(self):
+        """VictoriaMetrics MCP 쿼리 테스트"""
+        client = VictoriaMetricsMCPClient()
         
         result = await client.call_tool("query_metrics", {
             "query": "up{job='kubernetes-pods'}"
@@ -729,7 +740,7 @@ query_processing:
   
 mcp_calls:
   kom_sdk_호출: 1초 이하
-  prometheus_쿼리: 2초 이하
+  VictoriaMetrics_쿼리: 2초 이하 (캐싱으로 1초 미만 목표)
   병렬_처리: 최대 5개 동시 호출
   
 resource_usage:
@@ -824,7 +835,7 @@ gh issue create \
 
 ### **Week 2 완료 기준**  
 - [ ] OpsAgent 핵심 기능 구현
-- [ ] kom-sdk, prometheus MCP 서버 연동
+- [ ] kom-sdk, VictoriaMetrics MCP 서버 연동
 - [ ] CLI/API 기본 구조 완성
 - [ ] 통합 테스트 통과
 - [ ] **다른 팀 블로킹 해제 알림**
@@ -858,7 +869,7 @@ gh issue create \
 #### **Week 2 참조 (OpsAgent + MCP)**
 - [OpsAgent 구현](../../k8s-agents-series/agents/02-ops-agent.md) - 성능 분석 구현
 - [kom-sdk 통합](../../k8s-agents-series/mcp-integration/01-kom-sdk-integration.md) - K8s 도구 통합
-- [Prometheus 통합](../../k8s-agents-series/mcp-integration/02-prometheus-integration.md) - 메트릭 수집
+- [VictoriaMetrics 통합](../plan/active/victoriametrics-mcp-integration.md) - AI 기반 메트릭 분석
 - [성능 분석 시나리오](../../k8s-agents-series/scenarios/01-performance-analysis.md) - 실제 사용 사례
 
 #### **Week 3-4 참조 (통합 및 운영)**

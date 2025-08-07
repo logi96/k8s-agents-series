@@ -22,6 +22,12 @@ class K8sTaskType(Enum):
     ROLLBACK = "rollback"  # Rollback strategies and execution
     LOG_ANALYSIS = "log_analysis"  # Log analysis and troubleshooting
     MONITORING = "monitoring"  # Monitoring and health checks
+    
+    # TeamB Security 전용 세분화된 작업 유형
+    COMPLIANCE = "compliance"  # 컴플라이언스 검증 (CIS, NSA, PCI-DSS)
+    VULNERABILITY_MANAGEMENT = "vulnerability_management"  # CVE 스캔 및 취약점 관리
+    POLICY_MANAGEMENT = "policy_management"  # 보안 정책 관리 및 배포
+    
     MIXED = "mixed"  # 여러 팀 협업 필요
 
 
@@ -36,6 +42,10 @@ def k8s_task_to_base_task(k8s_task: K8sTaskType) -> TaskType:
         K8sTaskType.ROLLBACK: TaskType.MAINTENANCE,
         K8sTaskType.LOG_ANALYSIS: TaskType.ANALYSIS,
         K8sTaskType.MONITORING: TaskType.MONITORING,
+        # TeamB Security 세분화된 작업 유형 매핑
+        K8sTaskType.COMPLIANCE: TaskType.SECURITY,
+        K8sTaskType.VULNERABILITY_MANAGEMENT: TaskType.SECURITY,
+        K8sTaskType.POLICY_MANAGEMENT: TaskType.SECURITY,
         K8sTaskType.MIXED: TaskType.MIXED,
     }
     return mapping[k8s_task]
@@ -327,5 +337,69 @@ K8S_DOMAIN_KEYWORDS = {
         "debug",
         "모니터링",
         "monitoring",
+    ],
+    # TeamB Security 세분화된 작업 유형 키워드
+    K8sTaskType.COMPLIANCE: [
+        # 컴플라이언스 전용
+        "컴플라이언스",
+        "compliance",
+        "규정",
+        "regulation",
+        "표준",
+        "standard",
+        "CIS",
+        "NSA",
+        "PCI-DSS",
+        "SOC2",
+        "NIST",
+        "ISO",
+        "준수",
+        "conform",
+        "감사",
+        "audit",
+        "검증",
+        "validation",
+    ],
+    K8sTaskType.VULNERABILITY_MANAGEMENT: [
+        # 취약점 관리 전용
+        "취약점",
+        "vulnerability",
+        "CVE",
+        "패치",
+        "patch",
+        "업데이트",
+        "update",
+        "보안홀",
+        "security hole",
+        "익스플로잇",
+        "exploit",
+        "스캔",
+        "scan",
+        "위험도",
+        "risk level",
+        "심각도",
+        "severity",
+    ],
+    K8sTaskType.POLICY_MANAGEMENT: [
+        # 정책 관리 전용
+        "정책",
+        "policy",
+        "RBAC",
+        "권한",
+        "permission",
+        "역할",
+        "role",
+        "네트워크정책",
+        "networkpolicy",
+        "보안정책",
+        "security policy",
+        "접근제어",
+        "access control",
+        "인증",
+        "authentication",
+        "인가",
+        "authorization",
+        "배포정책",
+        "deployment policy",
     ],
 }

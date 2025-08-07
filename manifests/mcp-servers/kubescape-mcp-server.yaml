@@ -1,0 +1,160 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubescape-mcp-server
+  namespace: k8s-ops-test
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubescape-mcp-server
+rules:
+- apiGroups: [""]
+  resources: ["pods", "services", "configmaps", "secrets", "nodes", "namespaces", "serviceaccounts"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "replicasets", "daemonsets", "statefulsets"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["ingresses", "networkpolicies"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["policy"]
+  resources: ["podsecuritypolicies"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["security.openshift.io"]
+  resources: ["securitycontextconstraints"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubescape-mcp-server
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubescape-mcp-server
+subjects:
+- kind: ServiceAccount
+  name: kubescape-mcp-server
+  namespace: k8s-ops-test
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubescape-mcp-server
+  namespace: k8s-ops-test
+  labels:
+    app: kubescape-mcp-server
+    component: security-scanner
+    version: v1.0.0
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kubescape-mcp-server
+  template:
+    metadata:
+      labels:
+        app: kubescape-mcp-server
+        component: security-scanner
+    spec:
+      serviceAccountName: kubescape-mcp-server
+      containers:
+      - name: kubescape-mcp-server
+        image: quay.io/kubescape/kubescape:latest
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: PORT
+          value: "8080"
+        - name: SCAN_TIMEOUT
+          value: "300"
+        - name: LOG_LEVEL
+          value: "info"
+        command: ["/bin/sh"]
+        args:
+          - -c
+          - |
+            apk add --no-cache curl python3 py3-pip git
+            pip3 install fastapi uvicorn
+            cat > /app/mcp_server.py << 'EOF'
+            from fastapi import FastAPI
+            import subprocess
+            import json
+            import uvicorn
+            
+            app = FastAPI()
+            
+            @app.get("/health")
+            def health():
+                return {"status": "healthy", "service": "kubescape-mcp-server"}
+            
+            @app.post("/scan/security")
+            def scan_security():
+                try:
+                    result = subprocess.run(["kubescape", "scan", "--format", "json"], 
+                                          capture_output=True, text=True, timeout=300)
+                    if result.returncode == 0:
+                        return {"status": "success", "results": json.loads(result.stdout)}
+                    else:
+                        return {"status": "error", "error": result.stderr}
+                except Exception as e:
+                    return {"status": "error", "error": str(e)}
+            
+            @app.post("/scan/compliance/{framework}")
+            def scan_compliance(framework: str):
+                try:
+                    result = subprocess.run(["kubescape", "scan", "framework", framework, "--format", "json"], 
+                                          capture_output=True, text=True, timeout=300)
+                    if result.returncode == 0:
+                        return {"status": "success", "results": json.loads(result.stdout)}
+                    else:
+                        return {"status": "error", "error": result.stderr}
+                except Exception as e:
+                    return {"status": "error", "error": str(e)}
+            
+            if __name__ == "__main__":
+                uvicorn.run(app, host="0.0.0.0", port=8080)
+            EOF
+            python3 /app/mcp_server.py
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "300m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 15
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 15
+          periodSeconds: 10
+      restartPolicy: Always
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubescape-mcp-server
+  namespace: k8s-ops-test
+  labels:
+    app: kubescape-mcp-server
+spec:
+  type: ClusterIP
+  selector:
+    app: kubescape-mcp-server
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+    protocol: TCP

@@ -109,6 +109,11 @@ class PerformanceAnalyzer:
         self.analyses_performed = 0
         self.issues_identified = 0
         self.optimizations_suggested = 0
+        
+        # VictoriaMetrics integration for enhanced metrics
+        self.vm_integration_enabled = False
+        self.vm_historical_data = {}  # Cache for historical VictoriaMetrics data
+        self.vm_trend_analysis_window = timedelta(hours=1)  # Analysis time window
     
     async def analyze_cluster_performance(
         self, 
@@ -163,6 +168,252 @@ class PerformanceAnalyzer:
         except Exception as e:
             self.logger.error(f"Performance analysis failed: {str(e)}")
             raise Exception(f"Performance analysis failed: {str(e)}")
+    
+    async def analyze_with_victoriametrics(
+        self, 
+        cluster_state: ClusterState,
+        context: Optional[Dict[str, Any]] = None
+    ) -> PerformanceAnalysisResult:
+        """Enhanced performance analysis with VictoriaMetrics time-series data.
+        
+        Args:
+            cluster_state: Current cluster state with VictoriaMetrics data
+            context: Additional analysis context
+            
+        Returns:
+            Enhanced performance analysis with trend analysis
+        """
+        # First perform standard analysis
+        result = await self.analyze_cluster_performance(cluster_state, context)
+        
+        # Check if VictoriaMetrics data is available
+        if not hasattr(cluster_state, 'vm_alerts') or not cluster_state.vm_alerts:
+            self.logger.debug("No VictoriaMetrics data available, using standard analysis")
+            return result
+        
+        self.vm_integration_enabled = True
+        self.logger.info("Enhancing performance analysis with VictoriaMetrics data")
+        
+        # Enhance with VM-specific analysis
+        await self._analyze_victoriametrics_trends(cluster_state, result)
+        await self._analyze_victoriametrics_alerts(cluster_state, result)
+        await self._analyze_performance_trends(cluster_state, result)
+        
+        # Update health score with trend data
+        await self._recalculate_health_with_trends(cluster_state, result)
+        
+        return result
+    
+    async def _analyze_victoriametrics_trends(
+        self,
+        cluster_state: ClusterState,
+        result: PerformanceAnalysisResult
+    ) -> None:
+        """Analyze performance trends from VictoriaMetrics data."""
+        if not hasattr(cluster_state, 'performance_trends'):
+            return
+            
+        for trend in cluster_state.performance_trends:
+            trend_metric = trend.get("metric", "")
+            direction = trend.get("direction", "stable")
+            rate_of_change = trend.get("rate_of_change", 0.0)
+            confidence = trend.get("confidence", 0.0)
+            
+            # Analyze concerning trends
+            if direction == "increasing" and confidence > 0.8:
+                if "cpu" in trend_metric.lower() and rate_of_change > 5.0:
+                    issue = PerformanceIssue(
+                        issue_id=f"vm_trend_cpu_increasing",
+                        severity="high",
+                        category="cpu",
+                        title="CPU usage trending upward",
+                        description=f"CPU usage increasing at {rate_of_change:.1f}% per hour "
+                                   f"with {confidence * 100:.1f}% confidence",
+                        affected_resources=["cluster"],
+                        metrics={"rate_of_change": rate_of_change, "confidence": confidence},
+                        root_cause="Resource demand growth or application inefficiency",
+                        impact_score=70.0,
+                        resolution_priority=2,
+                        estimated_fix_time=60,
+                        recommendations=[
+                            "Monitor CPU trends closely for next hour",
+                            "Prepare scaling strategies",
+                            "Investigate recent deployments or traffic changes"
+                        ]
+                    )
+                    result.performance_issues.append(issue)
+                
+                elif "memory" in trend_metric.lower() and rate_of_change > 3.0:
+                    issue = PerformanceIssue(
+                        issue_id=f"vm_trend_memory_increasing",
+                        severity="high",
+                        category="memory",
+                        title="Memory usage trending upward",
+                        description=f"Memory usage increasing at {rate_of_change:.1f}% per hour "
+                                   f"with {confidence * 100:.1f}% confidence",
+                        affected_resources=["cluster"],
+                        metrics={"rate_of_change": rate_of_change, "confidence": confidence},
+                        root_cause="Memory leaks or increased workload",
+                        impact_score=75.0,
+                        resolution_priority=2,
+                        estimated_fix_time=45,
+                        recommendations=[
+                            "Identify memory-intensive processes",
+                            "Check for memory leaks in applications",
+                            "Consider preemptive scaling"
+                        ]
+                    )
+                    result.performance_issues.append(issue)
+    
+    async def _analyze_victoriametrics_alerts(
+        self,
+        cluster_state: ClusterState,
+        result: PerformanceAnalysisResult
+    ) -> None:
+        """Process VictoriaMetrics alerts."""
+        if not hasattr(cluster_state, 'vm_alerts'):
+            return
+            
+        for alert in cluster_state.vm_alerts:
+            alert_name = alert.get("alert_name", "")
+            severity = alert.get("severity", "info")
+            status = alert.get("status", "resolved")
+            message = alert.get("message", "")
+            
+            if status == "firing":
+                # Convert VM alert to performance issue
+                vm_severity = "critical" if severity == "critical" else "high"
+                issue = PerformanceIssue(
+                    issue_id=f"vm_alert_{alert_name.lower()}",
+                    severity=vm_severity,
+                    category="monitoring",
+                    title=f"VictoriaMetrics Alert: {alert_name}",
+                    description=message,
+                    affected_resources=["cluster"],
+                    metrics={"alert_severity": severity},
+                    root_cause="Threshold exceeded based on time-series analysis",
+                    impact_score=85.0 if severity == "critical" else 65.0,
+                    resolution_priority=1 if severity == "critical" else 2,
+                    estimated_fix_time=30,
+                    recommendations=[
+                        "Investigate alert condition immediately",
+                        "Check related metrics in VictoriaMetrics",
+                        "Implement corrective actions per runbook"
+                    ]
+                )
+                
+                if vm_severity == "critical":
+                    result.critical_issues.append(issue)
+                else:
+                    result.performance_issues.append(issue)
+    
+    async def _analyze_performance_trends(
+        self,
+        cluster_state: ClusterState,
+        result: PerformanceAnalysisResult
+    ) -> None:
+        """Analyze time-series metrics for performance patterns."""
+        if not hasattr(cluster_state, 'time_series_metrics'):
+            return
+            
+        # Look for optimization opportunities based on VM data
+        vm_metrics = getattr(cluster_state, 'time_series_metrics', [])
+        network_metrics = [m for m in vm_metrics if 'network' in m.get('metric_name', '')]
+        disk_metrics = [m for m in vm_metrics if 'disk' in m.get('metric_name', '')]
+        
+        # Network I/O optimization opportunities
+        for metric in network_metrics:
+            if metric.get('value', 0) > 10_000_000:  # > 10MB/s
+                optimization = PerformanceOptimization(
+                    optimization_id="vm_network_optimization",
+                    type="configuration",
+                    title="Optimize high network I/O",
+                    description=f"Network I/O at {metric.get('value', 0) / 1_000_000:.1f} MB/s - "
+                               f"consider optimizing data transfer patterns",
+                    target_resources=["network-intensive-workloads"],
+                    expected_improvement="Reduce network overhead by 15-25%",
+                    implementation_steps=[
+                        "Identify high network I/O workloads",
+                        "Implement data compression",
+                        "Optimize service mesh configuration",
+                        "Consider local caching strategies"
+                    ],
+                    risk_level="low",
+                    estimated_savings="10-20% network cost reduction"
+                )
+                result.optimization_opportunities.append(optimization)
+        
+        # Disk I/O optimization opportunities
+        for metric in disk_metrics:
+            if metric.get('value', 0) > 1000:  # > 1000 IOPS
+                optimization = PerformanceOptimization(
+                    optimization_id="vm_disk_optimization",
+                    type="resource_adjustment",
+                    title="Optimize disk I/O patterns",
+                    description=f"Disk I/O at {metric.get('value', 0):.1f} IOPS - "
+                               f"consider storage optimization",
+                    target_resources=["storage-intensive-workloads"],
+                    expected_improvement="Reduce disk latency by 20-30%",
+                    implementation_steps=[
+                        "Analyze disk access patterns",
+                        "Implement SSD storage for high IOPS workloads",
+                        "Optimize database query patterns",
+                        "Configure appropriate storage classes"
+                    ],
+                    risk_level="medium",
+                    prerequisites=["Storage performance analysis"]
+                )
+                result.optimization_opportunities.append(optimization)
+    
+    async def _recalculate_health_with_trends(
+        self,
+        cluster_state: ClusterState,
+        result: PerformanceAnalysisResult
+    ) -> None:
+        """Recalculate health score incorporating trend analysis."""
+        # Get current health score
+        current_score = result.cluster_health_score
+        
+        # Adjust score based on trend analysis
+        if hasattr(cluster_state, 'performance_trends'):
+            for trend in cluster_state.performance_trends:
+                direction = trend.get("direction", "stable")
+                confidence = trend.get("confidence", 0.0)
+                rate = trend.get("rate_of_change", 0.0)
+                
+                if direction == "increasing" and confidence > 0.8:
+                    # Deduct points for concerning upward trends
+                    if rate > 3.0:  # Significant rate of change
+                        current_score -= (rate * confidence * 2)
+                elif direction == "decreasing" and confidence > 0.8:
+                    # Add points for improving trends
+                    if rate > 2.0:
+                        current_score += (rate * confidence * 1)
+        
+        # Consider VictoriaMetrics storage efficiency
+        if hasattr(cluster_state, 'vm_storage_info'):
+            storage_info = cluster_state.vm_storage_info
+            compression_ratio = storage_info.get('compression_ratio', 1.0)
+            query_performance = storage_info.get('query_performance_ms', 1000.0)
+            
+            # Bonus for good compression (storage efficiency)
+            if compression_ratio > 5.0:
+                current_score += 2.0
+                
+            # Bonus for fast queries
+            if query_performance < 100.0:
+                current_score += 3.0
+        
+        # Update final score
+        result.cluster_health_score = max(0.0, min(100.0, current_score))
+        
+        # Update status based on enhanced score
+        if result.cluster_health_score >= 85:
+            result.overall_status = "healthy"
+        elif result.cluster_health_score >= 65:
+            result.overall_status = "degraded"
+        else:
+            result.overall_status = "critical"
     
     async def _analyze_resource_utilization(
         self, 
