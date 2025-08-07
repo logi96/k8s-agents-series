@@ -20,6 +20,13 @@ from ..shared.cluster_state_models import (
     ResourceUsage,
 )
 from ..shared.evaluation_models import K8sPlan, PlanType
+from ..shared.victoriametrics_ai_detector import (
+    VictoriaMetricsAIDetector,
+    AnomalyDetection,
+    MetricTrend,
+    AnomalyType,
+    AnomalySeverity
+)
 
 
 @dataclass
@@ -56,7 +63,7 @@ class PerformanceOptimization:
 
 @dataclass
 class PerformanceAnalysisResult:
-    """Complete performance analysis result."""
+    """Complete performance analysis result with AI-enhanced analysis."""
     analysis_id: str
     timestamp: datetime
     cluster_health_score: float  # 0-100
@@ -67,14 +74,22 @@ class PerformanceAnalysisResult:
     performance_issues: List[PerformanceIssue] = field(default_factory=list)
     optimization_opportunities: List[PerformanceOptimization] = field(default_factory=list)
     
+    # AI-Enhanced Analysis
+    ai_anomalies: List[AnomalyDetection] = field(default_factory=list)
+    metric_trends: List[MetricTrend] = field(default_factory=list)
+    capacity_analysis: Optional[Dict[str, Any]] = None
+    ai_insights_enabled: bool = False
+    
     # Summary metrics
     total_issues: int = 0
     total_optimizations: int = 0
+    total_ai_anomalies: int = 0
     estimated_total_improvement: str = ""
     
     # Recommendations
     immediate_actions: List[str] = field(default_factory=list)
     long_term_recommendations: List[str] = field(default_factory=list)
+    ai_recommendations: List[str] = field(default_factory=list)
 
 
 class PerformanceAnalyzer:
@@ -89,7 +104,7 @@ class PerformanceAnalyzer:
     """
     
     def __init__(self):
-        """Initialize Performance Analyzer."""
+        """Initialize Performance Analyzer with AI-powered enhancements."""
         self.logger = logging.getLogger(__name__)
         
         # Analysis thresholds
@@ -109,11 +124,15 @@ class PerformanceAnalyzer:
         self.analyses_performed = 0
         self.issues_identified = 0
         self.optimizations_suggested = 0
+        self.ai_anomalies_detected = 0
         
-        # VictoriaMetrics integration for enhanced metrics
+        # AI-powered VictoriaMetrics integration
+        self.ai_detector = VictoriaMetricsAIDetector()
         self.vm_integration_enabled = False
-        self.vm_historical_data = {}  # Cache for historical VictoriaMetrics data
         self.vm_trend_analysis_window = timedelta(hours=1)  # Analysis time window
+        self.ai_insights_enabled = False
+        
+        self.logger.info("PerformanceAnalyzer initialized with AI-powered VictoriaMetrics integration")
     
     async def analyze_cluster_performance(
         self, 
@@ -148,10 +167,15 @@ class PerformanceAnalyzer:
             await self._analyze_performance_bottlenecks(cluster_state, result)
             await self._analyze_application_performance(cluster_state, result)
             await self._identify_optimization_opportunities(cluster_state, result)
+            
+            # AI-Enhanced Analysis if VictoriaMetrics data is available
+            if hasattr(cluster_state, 'metrics') and cluster_state.metrics:
+                await self._perform_ai_analysis(cluster_state, result)
+            
             await self._calculate_health_score(cluster_state, result)
             
-            # Generate recommendations
-            self._generate_recommendations(result)
+            # Generate recommendations (enhanced with AI insights)
+            self._generate_enhanced_recommendations(result)
             
             # Update statistics
             self.issues_identified += len(result.performance_issues) + len(result.critical_issues)
@@ -169,38 +193,256 @@ class PerformanceAnalyzer:
             self.logger.error(f"Performance analysis failed: {str(e)}")
             raise Exception(f"Performance analysis failed: {str(e)}")
     
+    async def _perform_ai_analysis(
+        self,
+        cluster_state: ClusterState,
+        result: PerformanceAnalysisResult
+    ) -> None:
+        """Perform AI-powered analysis using VictoriaMetrics AI detector.
+        
+        Args:
+            cluster_state: Current cluster state with metrics
+            result: Performance analysis result to enhance
+        """
+        self.logger.info("Starting AI-powered performance analysis")
+        
+        try:
+            # Enable AI insights
+            result.ai_insights_enabled = True
+            self.ai_insights_enabled = True
+            
+            # 1. Anomaly Detection
+            await self._detect_ai_anomalies(cluster_state, result)
+            
+            # 2. Trend Analysis
+            await self._analyze_ai_trends(cluster_state, result)
+            
+            # 3. Capacity Planning Analysis
+            await self._perform_ai_capacity_analysis(cluster_state, result)
+            
+            # 4. Convert AI anomalies to performance issues
+            await self._convert_ai_anomalies_to_issues(result)
+            
+            self.logger.info(
+                f"AI analysis completed - Anomalies: {len(result.ai_anomalies)}, "
+                f"Trends: {len(result.metric_trends)}, "
+                f"Capacity insights: {result.capacity_analysis is not None}"
+            )
+            
+        except Exception as e:
+            self.logger.error(f"AI analysis failed: {str(e)}")
+            result.ai_insights_enabled = False
+    
+    async def _detect_ai_anomalies(
+        self,
+        cluster_state: ClusterState,
+        result: PerformanceAnalysisResult
+    ) -> None:
+        """Detect anomalies using AI."""
+        if not cluster_state.metrics:
+            return
+        
+        try:
+            # Filter VictoriaMetrics data if available
+            vm_metrics = []
+            if hasattr(cluster_state, 'vm_alerts') and cluster_state.vm_alerts:
+                # Extract VictoriaMetrics specific metrics
+                vm_metrics = [m for m in cluster_state.metrics 
+                            if m.labels and 'victoriametrics' in m.labels.get('source', '')]
+            
+            # Use all metrics if VM-specific metrics not available
+            metrics_to_analyze = vm_metrics if vm_metrics else cluster_state.metrics[:20]  # Limit for performance
+            
+            # Detect anomalies using AI
+            anomalies = await self.ai_detector.analyze_metrics_for_anomalies(
+                metrics_to_analyze,
+                context={"cluster_state": "performance_analysis"}
+            )
+            
+            result.ai_anomalies = anomalies
+            self.ai_anomalies_detected += len(anomalies)
+            
+            self.logger.info(f"AI anomaly detection found {len(anomalies)} anomalies")
+            
+        except Exception as e:
+            self.logger.error(f"AI anomaly detection failed: {str(e)}")
+    
+    async def _analyze_ai_trends(
+        self,
+        cluster_state: ClusterState,
+        result: PerformanceAnalysisResult
+    ) -> None:
+        """Analyze metric trends using AI."""
+        if not cluster_state.metrics:
+            return
+        
+        try:
+            # Get key metric names for trend analysis
+            key_metrics = []
+            for metric in cluster_state.metrics[:10]:  # Focus on top 10 metrics
+                if any(key in metric.name.lower() for key in ['cpu', 'memory', 'network', 'storage']):
+                    key_metrics.append(metric.name)
+            
+            if not key_metrics:
+                return
+            
+            # Predict trends
+            trends = await self.ai_detector.predict_metric_trends(
+                key_metrics,
+                prediction_horizon_hours=4
+            )
+            
+            result.metric_trends = trends
+            
+            self.logger.info(f"AI trend analysis completed for {len(trends)} metrics")
+            
+        except Exception as e:
+            self.logger.error(f"AI trend analysis failed: {str(e)}")
+    
+    async def _perform_ai_capacity_analysis(
+        self,
+        cluster_state: ClusterState,
+        result: PerformanceAnalysisResult
+    ) -> None:
+        """Perform AI-powered capacity analysis."""
+        if not cluster_state.metrics:
+            return
+        
+        try:
+            # Filter resource metrics for capacity analysis
+            resource_metrics = []
+            for metric in cluster_state.metrics:
+                metric_name_lower = metric.name.lower()
+                if any(resource in metric_name_lower for resource in 
+                      ['cpu_utilization', 'memory_utilization', 'disk_usage', 'storage']):
+                    resource_metrics.append(metric)
+            
+            if not resource_metrics:
+                self.logger.debug("No resource metrics available for capacity analysis")
+                return
+            
+            # Perform capacity analysis
+            capacity_analysis = await self.ai_detector.analyze_capacity_requirements(
+                resource_metrics,
+                growth_rate_threshold=3.0,  # 3% daily growth triggers planning
+                time_horizon_days=14  # 2 weeks ahead
+            )
+            
+            result.capacity_analysis = capacity_analysis
+            
+            self.logger.info(f"AI capacity analysis completed with {len(capacity_analysis.get('capacity_alerts', []))} alerts")
+            
+        except Exception as e:
+            self.logger.error(f"AI capacity analysis failed: {str(e)}")
+    
+    async def _convert_ai_anomalies_to_issues(self, result: PerformanceAnalysisResult) -> None:
+        """Convert AI-detected anomalies to performance issues."""
+        for anomaly in result.ai_anomalies:
+            try:
+                # Convert anomaly to performance issue
+                issue = self._anomaly_to_performance_issue(anomaly)
+                
+                # Add to appropriate issue list based on severity
+                if anomaly.severity in [AnomalySeverity.CRITICAL]:
+                    result.critical_issues.append(issue)
+                else:
+                    result.performance_issues.append(issue)
+                    
+            except Exception as e:
+                self.logger.error(f"Failed to convert anomaly {anomaly.anomaly_id}: {str(e)}")
+    
+    def _anomaly_to_performance_issue(self, anomaly: AnomalyDetection) -> PerformanceIssue:
+        """Convert an AI anomaly to a performance issue."""
+        # Map anomaly type to issue category
+        category_mapping = {
+            AnomalyType.SPIKE: "resource_spike",
+            AnomalyType.DIP: "resource_drop", 
+            AnomalyType.TREND_CHANGE: "trend_anomaly",
+            AnomalyType.SEASONAL_DEVIATION: "pattern_anomaly",
+            AnomalyType.THRESHOLD_BREACH: "threshold_violation",
+            AnomalyType.PATTERN_ANOMALY: "pattern_anomaly"
+        }
+        
+        # Map severity
+        severity_mapping = {
+            AnomalySeverity.CRITICAL: "critical",
+            AnomalySeverity.HIGH: "high",
+            AnomalySeverity.MEDIUM: "medium",
+            AnomalySeverity.LOW: "low",
+            AnomalySeverity.INFO: "low"
+        }
+        
+        # Calculate impact score based on deviation and confidence
+        impact_score = min(anomaly.deviation_percentage * anomaly.confidence_score, 100.0)
+        
+        # Determine resolution priority
+        if anomaly.severity == AnomalySeverity.CRITICAL:
+            priority = 1
+        elif anomaly.severity == AnomalySeverity.HIGH:
+            priority = 2
+        else:
+            priority = 3
+        
+        return PerformanceIssue(
+            issue_id=f"ai_{anomaly.anomaly_id}",
+            severity=severity_mapping[anomaly.severity],
+            category=category_mapping[anomaly.anomaly_type],
+            title=f"AI-Detected: {anomaly.anomaly_type.value.title()} in {anomaly.metric_name}",
+            description=f"AI analysis detected {anomaly.anomaly_type.value} with "
+                       f"{anomaly.deviation_percentage:.1f}% deviation from expected value "
+                       f"({anomaly.confidence_score*100:.1f}% confidence). "
+                       f"Current: {anomaly.value:.2f}, Expected: {anomaly.expected_value:.2f}",
+            affected_resources=[anomaly.metric_name],
+            metrics={
+                "current_value": anomaly.value,
+                "expected_value": anomaly.expected_value,
+                "deviation_percentage": anomaly.deviation_percentage,
+                "confidence_score": anomaly.confidence_score
+            },
+            root_cause=anomaly.impact_prediction,
+            impact_score=impact_score,
+            resolution_priority=priority,
+            estimated_fix_time=30 if anomaly.severity == AnomalySeverity.CRITICAL else 60,
+            recommendations=anomaly.recommended_actions
+        )
+    
     async def analyze_with_victoriametrics(
         self, 
         cluster_state: ClusterState,
         context: Optional[Dict[str, Any]] = None
     ) -> PerformanceAnalysisResult:
-        """Enhanced performance analysis with VictoriaMetrics time-series data.
+        """Enhanced performance analysis with AI-powered VictoriaMetrics analysis.
         
         Args:
             cluster_state: Current cluster state with VictoriaMetrics data
             context: Additional analysis context
             
         Returns:
-            Enhanced performance analysis with trend analysis
+            AI-enhanced performance analysis with advanced insights
         """
         # First perform standard analysis
         result = await self.analyze_cluster_performance(cluster_state, context)
         
         # Check if VictoriaMetrics data is available
-        if not hasattr(cluster_state, 'vm_alerts') or not cluster_state.vm_alerts:
+        if not (hasattr(cluster_state, 'vm_alerts') or hasattr(cluster_state, 'time_series_metrics') or cluster_state.metrics):
             self.logger.debug("No VictoriaMetrics data available, using standard analysis")
             return result
         
         self.vm_integration_enabled = True
-        self.logger.info("Enhancing performance analysis with VictoriaMetrics data")
+        self.logger.info("Enhancing performance analysis with AI-powered VictoriaMetrics analysis")
         
-        # Enhance with VM-specific analysis
-        await self._analyze_victoriametrics_trends(cluster_state, result)
-        await self._analyze_victoriametrics_alerts(cluster_state, result)
-        await self._analyze_performance_trends(cluster_state, result)
+        # AI-Enhanced VictoriaMetrics Analysis
+        await self._perform_ai_analysis(cluster_state, result)
         
-        # Update health score with trend data
-        await self._recalculate_health_with_trends(cluster_state, result)
+        # Legacy VictoriaMetrics analysis (for backward compatibility)
+        if hasattr(cluster_state, 'vm_alerts') and cluster_state.vm_alerts:
+            await self._analyze_victoriametrics_alerts(cluster_state, result)
+        
+        if hasattr(cluster_state, 'performance_trends') and cluster_state.performance_trends:
+            await self._analyze_performance_trends(cluster_state, result)
+        
+        # Update health score with AI insights
+        await self._recalculate_health_with_ai_insights(cluster_state, result)
         
         return result
     
@@ -414,6 +656,161 @@ class PerformanceAnalyzer:
             result.overall_status = "degraded"
         else:
             result.overall_status = "critical"
+    
+    async def _recalculate_health_with_ai_insights(
+        self,
+        cluster_state: ClusterState,
+        result: PerformanceAnalysisResult
+    ) -> None:
+        """Recalculate health score incorporating AI insights and anomalies."""
+        # Start with current score
+        current_score = result.cluster_health_score
+        
+        # Penalize based on AI-detected anomalies
+        if result.ai_anomalies:
+            for anomaly in result.ai_anomalies:
+                penalty = 0.0
+                
+                if anomaly.severity == AnomalySeverity.CRITICAL:
+                    penalty = anomaly.confidence_score * 15.0  # Severe penalty
+                elif anomaly.severity == AnomalySeverity.HIGH:
+                    penalty = anomaly.confidence_score * 8.0
+                elif anomaly.severity == AnomalySeverity.MEDIUM:
+                    penalty = anomaly.confidence_score * 4.0
+                else:
+                    penalty = anomaly.confidence_score * 1.0
+                
+                current_score -= penalty
+        
+        # Adjust based on AI trend predictions
+        if result.metric_trends:
+            for trend in result.metric_trends:
+                if trend.direction == "increasing" and trend.confidence > 0.8:
+                    # Concerning upward trends (e.g., CPU, memory increasing)
+                    if "cpu" in trend.metric_name.lower() or "memory" in trend.metric_name.lower():
+                        if trend.rate_of_change > 5.0:  # >5% per hour
+                            current_score -= (trend.rate_of_change * trend.confidence * 1.5)
+                elif trend.direction == "decreasing" and trend.confidence > 0.8:
+                    # Good trends (resource usage decreasing)
+                    if "cpu" in trend.metric_name.lower() or "memory" in trend.metric_name.lower():
+                        if trend.rate_of_change > 3.0:
+                            current_score += (trend.rate_of_change * trend.confidence * 0.5)
+        
+        # Consider capacity analysis results
+        if result.capacity_analysis:
+            capacity_alerts = result.capacity_analysis.get("capacity_alerts", [])
+            high_alerts = [a for a in capacity_alerts if a.get("severity") == "high"]
+            medium_alerts = [a for a in capacity_alerts if a.get("severity") == "medium"]
+            
+            # Penalize for capacity concerns
+            current_score -= len(high_alerts) * 8.0
+            current_score -= len(medium_alerts) * 3.0
+            
+            # Bonus for proactive capacity planning
+            if not capacity_alerts:
+                current_score += 5.0
+        
+        # Bonus for AI insights availability
+        if result.ai_insights_enabled:
+            current_score += 2.0  # Small bonus for enhanced monitoring
+        
+        # Update final score
+        result.cluster_health_score = max(0.0, min(100.0, current_score))
+        
+        # Update status with AI-enhanced thresholds
+        if result.cluster_health_score >= 85:
+            result.overall_status = "healthy"
+        elif result.cluster_health_score >= 60:  # Slightly lower threshold with AI
+            result.overall_status = "degraded"
+        else:
+            result.overall_status = "critical"
+    
+    def _generate_enhanced_recommendations(self, result: PerformanceAnalysisResult) -> None:
+        """Generate enhanced recommendations including AI insights."""
+        # Update totals
+        result.total_issues = len(result.critical_issues) + len(result.performance_issues)
+        result.total_optimizations = len(result.optimization_opportunities)
+        result.total_ai_anomalies = len(result.ai_anomalies)
+        
+        # Clear existing recommendations to rebuild with AI insights
+        result.immediate_actions = []
+        result.long_term_recommendations = []
+        result.ai_recommendations = []
+        
+        # Immediate actions for critical issues (including AI anomalies)
+        for issue in result.critical_issues:
+            if issue.recommendations:
+                result.immediate_actions.append(f"[{issue.category.upper()}] {issue.recommendations[0]}")
+        
+        # AI-specific recommendations
+        if result.ai_anomalies:
+            critical_ai_anomalies = [a for a in result.ai_anomalies if a.severity == AnomalySeverity.CRITICAL]
+            if critical_ai_anomalies:
+                result.ai_recommendations.append(
+                    f"URGENT: AI detected {len(critical_ai_anomalies)} critical anomalies requiring immediate attention"
+                )
+                
+            # Add top AI recommendations
+            for anomaly in result.ai_anomalies[:3]:  # Top 3 anomalies
+                if anomaly.recommended_actions:
+                    result.ai_recommendations.append(f"AI: {anomaly.recommended_actions[0]}")
+        
+        # Trend-based recommendations
+        if result.metric_trends:
+            concerning_trends = [t for t in result.metric_trends 
+                               if t.direction == "increasing" and t.rate_of_change > 5.0 and t.confidence > 0.8]
+            if concerning_trends:
+                result.ai_recommendations.append(
+                    f"Monitor {len(concerning_trends)} metrics with concerning growth trends"
+                )
+        
+        # Capacity planning recommendations
+        if result.capacity_analysis and result.capacity_analysis.get("capacity_alerts"):
+            high_capacity_alerts = [a for a in result.capacity_analysis["capacity_alerts"] 
+                                  if a.get("severity") == "high"]
+            if high_capacity_alerts:
+                result.ai_recommendations.append(
+                    f"Plan capacity expansion for {len(high_capacity_alerts)} resources within 2 weeks"
+                )
+        
+        # Long-term recommendations
+        if result.optimization_opportunities:
+            result.long_term_recommendations.append(
+                f"Implement {len(result.optimization_opportunities)} identified optimizations"
+            )
+        
+        # AI-specific long-term recommendations
+        if result.ai_insights_enabled:
+            result.long_term_recommendations.extend([
+                "Establish AI-powered anomaly detection dashboards",
+                "Implement predictive scaling based on trend analysis",
+                "Set up capacity planning automation using AI insights"
+            ])
+        else:
+            result.long_term_recommendations.extend([
+                "Enable VictoriaMetrics integration for AI-powered insights",
+                "Implement time-series data collection for trend analysis"
+            ])
+        
+        # Default recommendations
+        if result.total_issues == 0 and not result.ai_anomalies:
+            result.immediate_actions.append("No critical issues detected - cluster is performing well")
+        
+        result.long_term_recommendations.extend([
+            "Establish comprehensive performance monitoring dashboards",
+            "Implement proactive alerting for resource thresholds",
+            "Regular AI-enhanced performance analysis and optimization reviews"
+        ])
+        
+        # Estimate total improvement including AI insights
+        if result.optimization_opportunities or result.ai_anomalies:
+            base_improvement = "15-30%"
+            if result.ai_insights_enabled:
+                result.estimated_total_improvement = f"{base_improvement} performance improvement possible (AI-enhanced)"
+            else:
+                result.estimated_total_improvement = f"{base_improvement} performance improvement possible"
+        else:
+            result.estimated_total_improvement = "Minimal improvement opportunities detected"
     
     async def _analyze_resource_utilization(
         self, 
@@ -896,15 +1293,32 @@ class PerformanceAnalyzer:
         )
     
     def get_performance_stats(self) -> Dict[str, Any]:
-        """Get performance analyzer statistics."""
+        """Get AI-enhanced performance analyzer statistics."""
+        # Get AI detector stats
+        ai_stats = self.ai_detector.get_detector_stats()
+        
         return {
+            "status": "healthy",
+            "component": "PerformanceAnalyzer", 
             "analyses_performed": self.analyses_performed,
             "issues_identified": self.issues_identified,
             "optimizations_suggested": self.optimizations_suggested,
+            "ai_anomalies_detected": self.ai_anomalies_detected,
             "avg_issues_per_analysis": (
                 self.issues_identified / self.analyses_performed 
                 if self.analyses_performed > 0 else 0
             ),
+            "avg_ai_anomalies_per_analysis": (
+                self.ai_anomalies_detected / self.analyses_performed
+                if self.analyses_performed > 0 else 0
+            ),
+            "ai_integration": {
+                "vm_integration_enabled": self.vm_integration_enabled,
+                "ai_insights_enabled": self.ai_insights_enabled,
+                "ai_detector_status": ai_stats.get("status", "unknown"),
+                "ai_metrics_tracked": ai_stats.get("metrics_tracked", 0),
+                "ai_detection_accuracy": ai_stats.get("detection_accuracy", "N/A")
+            },
             "thresholds": {
                 "cpu_warning": self.cpu_warning_threshold,
                 "cpu_critical": self.cpu_critical_threshold,
@@ -912,18 +1326,49 @@ class PerformanceAnalyzer:
                 "memory_critical": self.memory_critical_threshold,
                 "disk_warning": self.disk_warning_threshold,
                 "disk_critical": self.disk_critical_threshold
-            }
+            },
+            "capabilities": [
+                "resource_utilization_analysis",
+                "performance_bottleneck_detection",
+                "optimization_opportunity_identification",
+                "ai_anomaly_detection",
+                "predictive_trend_analysis",
+                "capacity_planning",
+                "victoriametrics_integration"
+            ]
         }
     
     async def health_check(self) -> Dict[str, Any]:
-        """Perform health check of the performance analyzer."""
+        """Perform comprehensive health check including AI components."""
         try:
+            # Check AI detector health
+            ai_health = await self.ai_detector.health_check()
+            
+            # Determine overall status
+            ai_healthy = ai_health.get("status") == "healthy"
+            overall_status = "healthy" if ai_healthy else "degraded"
+            
             return {
-                "status": "healthy",
+                "status": overall_status,
                 "component": "PerformanceAnalyzer",
                 "analyses_performed": self.analyses_performed,
+                "ai_anomalies_detected": self.ai_anomalies_detected,
                 "last_check": datetime.now().isoformat(),
                 "thresholds_configured": True,
+                "ai_integration": {
+                    "vm_integration_enabled": self.vm_integration_enabled,
+                    "ai_insights_enabled": self.ai_insights_enabled,
+                    "ai_detector_health": ai_health.get("status", "unknown"),
+                    "ai_capabilities_operational": ai_health.get("capabilities_operational", [])
+                },
+                "capabilities_status": {
+                    "resource_analysis": True,
+                    "bottleneck_detection": True,
+                    "optimization_identification": True,
+                    "ai_anomaly_detection": ai_healthy,
+                    "trend_analysis": ai_healthy,
+                    "capacity_planning": ai_healthy
+                },
                 "ready": True
             }
         except Exception as e:
@@ -931,5 +1376,10 @@ class PerformanceAnalyzer:
                 "status": "unhealthy",
                 "component": "PerformanceAnalyzer",
                 "error": str(e),
+                "ai_integration": {
+                    "vm_integration_enabled": False,
+                    "ai_insights_enabled": False,
+                    "error": "AI components unavailable"
+                },
                 "ready": False
             }
