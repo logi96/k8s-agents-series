@@ -50,11 +50,11 @@ class TestPEECycleStability:
         orchestrator = K8sMasterOrchestrator()
         
         # Mock을 사용해서 의도적으로 긴 처리 시간 시뮬레이션
-        with patch('agents.shared.pee_cycle_manager.PEECycleManager.execute_plan_step') as mock_execute:
+        with patch('agents.shared.pee_cycle_manager.PEECycleManager._execute_plan') as mock_execute:
             # 5초 지연 시뮬레이션 (실제로는 타임아웃이 더 짧게 설정됨)
             async def slow_execution(*args, **kwargs):
                 await asyncio.sleep(5.0)
-                return {"status": "completed", "message": "slow execution"}
+                return [{"status": "completed", "message": "slow execution"}]
             
             mock_execute.side_effect = slow_execution
             
@@ -462,6 +462,7 @@ class TestPEECycleIntegration:
         ]
         
         return ClusterState(
+            cluster_id="test-cluster-realistic",
             timestamp=datetime.now(),
             collection_duration_ms=350.0,
             nodes=nodes,

@@ -99,7 +99,7 @@ class OpsAgent(K8sBaseAgent):
         
         try:
             # Classify query to determine primary focus area
-            focus_area = self._classify_operations_query(query)
+            focus_area = self._classify_operations_query(query, context)
             refined_plan_type = self._refine_plan_type(focus_area, plan_type)
             
             # Perform comprehensive analysis based on focus area
@@ -321,23 +321,46 @@ class OpsAgent(K8sBaseAgent):
     
     # Private helper methods
     
-    def _classify_operations_query(self, query: str) -> str:
+    def _classify_operations_query(self, query: str, context: Optional[Dict[str, Any]] = None) -> str:
         """Classify operations query to determine primary focus area."""
         query_lower = query.lower()
         
-        # Performance-focused queries
-        performance_terms = ["performance", "slow", "bottleneck", "optimize", "cpu", "memory", "latency", "response"]
-        if any(term in query_lower for term in performance_terms):
+        # Check for comprehensive analysis indicators first
+        comprehensive_indicators = [
+            "comprehensive",
+            "all areas", 
+            "multi-area",
+            "performance, cost, and scaling",
+            "performance and cost and scaling",
+            "analyze cluster operations"
+        ]
+        
+        # Also check context for comprehensive flag
+        if context and context.get("comprehensive", False):
+            return "general"
+            
+        # Check if query contains multiple area keywords (indicates comprehensive)
+        area_keywords = {
+            "performance": ["performance", "slow", "bottleneck", "optimize", "cpu", "memory", "latency", "response"],
+            "cost": ["cost", "expense", "bill", "waste", "save", "budget", "money", "overprovisioned"],
+            "scaling": ["scale", "scaling", "hpa", "replicas", "autoscale", "capacity"]
+        }
+        
+        matched_areas = []
+        for area, terms in area_keywords.items():
+            if any(term in query_lower for term in terms):
+                matched_areas.append(area)
+        
+        # If multiple areas detected or comprehensive indicators found, return general
+        if len(matched_areas) > 1 or any(indicator in query_lower for indicator in comprehensive_indicators):
+            return "general"
+        
+        # Single area classification
+        if "performance" in matched_areas:
             return "performance"
-        
-        # Cost-focused queries
-        cost_terms = ["cost", "expense", "bill", "waste", "save", "budget", "money", "overprovisioned"]
-        if any(term in query_lower for term in cost_terms):
+        elif "cost" in matched_areas:
             return "cost"
-        
-        # Scaling-focused queries
-        scaling_terms = ["scale", "scaling", "hpa", "replicas", "autoscale", "capacity"]
-        if any(term in query_lower for term in scaling_terms):
+        elif "scaling" in matched_areas:
             return "scaling"
         
         return "general"
@@ -400,10 +423,15 @@ class OpsAgent(K8sBaseAgent):
         """Create comprehensive operations plan covering multiple areas."""
         plan_id = f"ops_comprehensive_{int(datetime.now().timestamp() * 1000)}"
         
-        # Quick analysis of all areas
+        # Quick analysis of all areas with metric tracking
         perf_analysis = await self.performance_analyzer.analyze_cluster_performance(cluster_state, context)
+        self.performance_analyses += 1  # Track performance analysis
+        
         cost_analysis = await self.cost_optimizer.analyze_cluster_costs(cluster_state)
+        self.cost_analyses += 1  # Track cost analysis
+        
         scaling_analysis = await self.scaling_manager.analyze_cluster_scaling(cluster_state)
+        self.scaling_analyses += 1  # Track scaling analysis
         
         # Build comprehensive steps
         steps = []

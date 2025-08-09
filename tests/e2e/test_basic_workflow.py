@@ -341,6 +341,7 @@ class TestBasicE2EWorkflow:
         ]
         
         return ClusterState(
+            cluster_id="test-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=150.0,
             nodes=test_nodes,

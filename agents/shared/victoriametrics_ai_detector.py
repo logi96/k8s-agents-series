@@ -141,10 +141,10 @@ class VictoriaMetricsAIDetector:
                 await self._update_metric_history(metric)
                 
                 # Get historical context for the metric
-                history = self.metric_history.get(metric.name, [])
+                history = self.metric_history.get(metric.metric_name, [])
                 
                 if len(history) < self.min_data_points:
-                    self.logger.debug(f"Insufficient data for {metric.name}: {len(history)} points")
+                    self.logger.debug(f"Insufficient data for {metric.metric_name}: {len(history)} points")
                     continue
                 
                 # Perform different types of anomaly detection
@@ -179,7 +179,7 @@ class VictoriaMetricsAIDetector:
                         self.anomalies_detected += 1
                         
             except Exception as e:
-                self.logger.error(f"Error analyzing metric {metric.name}: {str(e)}")
+                self.logger.error(f"Error analyzing metric {metric.metric_name}: {str(e)}")
                 continue
         
         # Sort anomalies by severity and confidence
@@ -273,16 +273,16 @@ class VictoriaMetricsAIDetector:
         }
         
         for metric in resource_metrics:
-            if not any(resource in metric.name.lower() for resource in ["cpu", "memory", "storage", "disk"]):
+            if not any(resource in metric.metric_name.lower() for resource in ["cpu", "memory", "storage", "disk"]):
                 continue
                 
             try:
-                history = self.metric_history.get(metric.name, [])
+                history = self.metric_history.get(metric.metric_name, [])
                 if len(history) < 20:  # Need sufficient data for capacity analysis
                     continue
                 
                 # Calculate growth rate
-                growth_analysis = await self._analyze_growth_pattern(metric.name, history)
+                growth_analysis = await self._analyze_growth_pattern(metric.metric_name, history)
                 
                 # Predict future capacity needs
                 future_values = await self._predict_capacity_usage(
@@ -293,7 +293,7 @@ class VictoriaMetricsAIDetector:
                 current_value = metric.value
                 predicted_peak = max(future_values) if future_values else current_value
                 
-                capacity_analysis["resource_forecasts"][metric.name] = {
+                capacity_analysis["resource_forecasts"][metric.metric_name] = {
                     "current_usage": current_value,
                     "predicted_peak": predicted_peak,
                     "growth_rate_per_day": growth_analysis["daily_growth_rate"],
@@ -305,15 +305,15 @@ class VictoriaMetricsAIDetector:
                 # Generate capacity alerts
                 if predicted_peak > 85.0 and growth_analysis["daily_growth_rate"] > growth_rate_threshold:
                     capacity_analysis["capacity_alerts"].append({
-                        "metric": metric.name,
+                        "metric": metric.metric_name,
                         "severity": "high" if predicted_peak > 95.0 else "medium",
-                        "message": f"{metric.name} projected to reach {predicted_peak:.1f}% in {time_horizon_days} days",
+                        "message": f"{metric.metric_name} projected to reach {predicted_peak:.1f}% in {time_horizon_days} days",
                         "growth_rate": growth_analysis["daily_growth_rate"],
                         "recommended_action": "Scale resources proactively"
                     })
                 
             except Exception as e:
-                self.logger.error(f"Error in capacity analysis for {metric.name}: {str(e)}")
+                self.logger.error(f"Error in capacity analysis for {metric.metric_name}: {str(e)}")
                 continue
         
         # Generate recommendations
@@ -339,10 +339,10 @@ class VictoriaMetricsAIDetector:
     
     async def _update_metric_history(self, metric: MetricData) -> None:
         """Update historical data for a metric."""
-        if metric.name not in self.metric_history:
-            self.metric_history[metric.name] = []
+        if metric.metric_name not in self.metric_history:
+            self.metric_history[metric.metric_name] = []
         
-        history = self.metric_history[metric.name]
+        history = self.metric_history[metric.metric_name]
         
         # Add new data point
         history.append((metric.timestamp or datetime.now(), metric.value))
@@ -350,7 +350,7 @@ class VictoriaMetricsAIDetector:
         # Maintain max history size
         if len(history) > self.max_history_points:
             history = history[-self.max_history_points:]
-            self.metric_history[metric.name] = history
+            self.metric_history[metric.metric_name] = history
         
         # Sort by timestamp to ensure chronological order
         history.sort(key=lambda x: x[0])
@@ -412,8 +412,8 @@ class VictoriaMetricsAIDetector:
         confidence = min(z_score / self.zscore_threshold, 1.0) if is_zscore_anomaly else 0.8
         
         return AnomalyDetection(
-            anomaly_id=f"stat_{metric.name}_{int(datetime.now().timestamp())}",
-            metric_name=metric.name,
+            anomaly_id=f"stat_{metric.metric_name}_{int(datetime.now().timestamp())}",
+            metric_name=metric.metric_name,
             anomaly_type=anomaly_type,
             severity=severity,
             timestamp=metric.timestamp or datetime.now(),
@@ -465,8 +465,8 @@ class VictoriaMetricsAIDetector:
             severity = AnomalySeverity.LOW
         
         return AnomalyDetection(
-            anomaly_id=f"pattern_{metric.name}_{int(datetime.now().timestamp())}",
-            metric_name=metric.name,
+            anomaly_id=f"pattern_{metric.metric_name}_{int(datetime.now().timestamp())}",
+            metric_name=metric.metric_name,
             anomaly_type=AnomalyType.PATTERN_ANOMALY,
             severity=severity,
             timestamp=metric.timestamp or datetime.now(),
@@ -521,8 +521,8 @@ class VictoriaMetricsAIDetector:
         severity = AnomalySeverity.MEDIUM if deviation > 25 else AnomalySeverity.LOW
         
         return AnomalyDetection(
-            anomaly_id=f"trend_{metric.name}_{int(datetime.now().timestamp())}",
-            metric_name=metric.name,
+            anomaly_id=f"trend_{metric.metric_name}_{int(datetime.now().timestamp())}",
+            metric_name=metric.metric_name,
             anomaly_type=AnomalyType.TREND_CHANGE,
             severity=severity,
             timestamp=metric.timestamp or datetime.now(),
@@ -578,8 +578,8 @@ class VictoriaMetricsAIDetector:
         severity = AnomalySeverity.MEDIUM if z_score > 3.0 else AnomalySeverity.LOW
         
         return AnomalyDetection(
-            anomaly_id=f"seasonal_{metric.name}_{int(datetime.now().timestamp())}",
-            metric_name=metric.name,
+            anomaly_id=f"seasonal_{metric.metric_name}_{int(datetime.now().timestamp())}",
+            metric_name=metric.metric_name,
             anomaly_type=AnomalyType.SEASONAL_DEVIATION,
             severity=severity,
             timestamp=metric.timestamp or datetime.now(),
@@ -948,7 +948,7 @@ class VictoriaMetricsAIDetector:
         try:
             # Test basic functionality
             test_metric = MetricData(
-                name="test_metric",
+                metric_name="test_metric",
                 value=50.0,
                 unit="percent",
                 timestamp=datetime.now(),

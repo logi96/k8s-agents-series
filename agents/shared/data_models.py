@@ -11,7 +11,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 
 class ExecutionStatus(Enum):
@@ -64,14 +64,14 @@ class ExecutionStep:
     command: str
     expected_outcome: str
     validation: str
-    rollback_command: str | None = None
+    rollback_command: Optional[str] = None
     timeout: int = 300  # 초 단위
-    dependencies: list[str] = field(default_factory=list)
+    dependencies: List[str] = field(default_factory=list)
     status: ExecutionStatus = ExecutionStatus.PENDING
-    start_time: datetime | None = None
-    end_time: datetime | None = None
-    result: dict[str, Any] | None = None
-    error: str | None = None
+    start_time: Optional[datetime] = None
+    end_time: Optional[datetime] = None
+    result: Optional[Dict[str, Any]] = None
+    error: Optional[str] = None
     retry_count: int = 0
     max_retries: int = 3
 
@@ -93,8 +93,8 @@ class ExecutionPlan:
     name: str
     description: str
     task_type: TaskType
-    steps: list[ExecutionStep]
-    expected_outcome: dict[str, Any] | None = None
+    steps: List[ExecutionStep]
+    expected_outcome: Optional[Dict[str, Any]] = None
     risk_level: str = "medium"  # low, medium, high
     estimated_duration: int = 1800  # 초 단위 (30분 기본)
     created_at: datetime = field(default_factory=datetime.now)
@@ -102,8 +102,8 @@ class ExecutionPlan:
     status: ExecutionStatus = ExecutionStatus.PENDING
     progress: float = 0.0
     priority: Priority = Priority.MEDIUM
-    tags: list[str] = field(default_factory=list)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    tags: List[str] = field(default_factory=list)
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Set default ID if not provided."""
@@ -121,13 +121,13 @@ class AgentResponse:
     status: str  # success, error, warning
     agent_name: str
     task_type: TaskType
-    data: dict[str, Any] = field(default_factory=dict)
+    data: Dict[str, Any] = field(default_factory=dict)
     summary: str = ""
-    recommendations: list[str] = field(default_factory=list)
-    actions: list[dict[str, Any]] = field(default_factory=list)
-    metrics: dict[str, Any] = field(default_factory=dict)
-    errors: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
+    recommendations: List[str] = field(default_factory=list)
+    actions: List[Dict[str, Any]] = field(default_factory=list)
+    metrics: Dict[str, Any] = field(default_factory=dict)
+    errors: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
     execution_time: float = 0.0
     timestamp: datetime = field(default_factory=datetime.now)
 
@@ -143,11 +143,11 @@ class ToolResult:
     command: str
     status: str  # success, error, timeout
     output: Any = None
-    error: str | None = None
-    exit_code: int | None = None
+    error: Optional[str] = None
+    exit_code: Optional[int] = None
     duration: float = 0.0
     timestamp: datetime = field(default_factory=datetime.now)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -165,37 +165,38 @@ class Recommendation:
     impact: str = "medium"  # low, medium, high
     effort: str = "medium"  # low, medium, high
     expected_benefit: str = ""
-    commands: list[str] = field(default_factory=list)
-    rollback_commands: list[str] = field(default_factory=list)
-    prerequisites: list[str] = field(default_factory=list)
-    risks: list[str] = field(default_factory=list)
-    estimated_savings: dict[str, Any] | None = None
-    tags: list[str] = field(default_factory=list)
+    commands: List[str] = field(default_factory=list)
+    rollback_commands: List[str] = field(default_factory=list)
+    prerequisites: List[str] = field(default_factory=list)
+    risks: List[str] = field(default_factory=list)
+    estimated_savings: Optional[Dict[str, Any]] = None
+    tags: List[str] = field(default_factory=list)
     created_at: datetime = field(default_factory=datetime.now)
 
     def to_execution_plan(self) -> ExecutionPlan:
         """권장사항을 실행 계획으로 변환."""
         steps = []
         for i, command in enumerate(self.commands):
+            rollback = (
+                self.rollback_commands[i]
+                if i < len(self.rollback_commands)
+                else None
+            )
             step = ExecutionStep(
-                id=f"{self.id}_step_{i+1:02d}",
+                id=f"rec_{self.id}_step_{i+1:02d}",
                 description=f"Execute: {command}",
                 command=command,
-                expected_outcome="Command executed successfully",
-                validation="echo 'Validation completed'",
-                rollback_command=(
-                    self.rollback_commands[i]
-                    if i < len(self.rollback_commands)
-                    else None
-                ),
+                expected_outcome=self.expected_benefit,
+                validation="echo 'Step completed successfully'",
+                rollback_command=rollback,
             )
             steps.append(step)
 
         return ExecutionPlan(
             id=f"plan_{self.id}",
-            name=f"Execute: {self.title}",
+            name=self.title or f"Recommendation {self.id}",
             description=self.description,
-            task_type=TaskType.OPTIMIZATION,  # 기본값, 도메인에 따라 수정
+            task_type=TaskType.GENERAL,
             steps=steps,
             expected_outcome={
                 "recommendation_id": self.id,
@@ -217,12 +218,12 @@ class ExecutionContext:
         """Initialize execution context with plan."""
         self.plan = plan
         self.current_step_index = 0
-        self.start_time: datetime | None = None
-        self.end_time: datetime | None = None
-        self.variables: dict[str, Any] = {}
-        self.logs: list[dict[str, Any]] = []
+        self.start_time: Optional[datetime] = None
+        self.end_time: Optional[datetime] = None
+        self.variables: Dict[str, Any] = {}
+        self.logs: List[Dict[str, Any]] = []
 
-    def get_current_step(self) -> ExecutionStep | None:
+    def get_current_step(self) -> Optional[ExecutionStep]:
         """현재 실행 중인 단계 반환."""
         if self.current_step_index < len(self.plan.steps):
             return self.plan.steps[self.current_step_index]
@@ -278,14 +279,14 @@ class InfrastructureRecommendation(Recommendation):
     resource_type: str = ""  # cpu, memory, storage, network
     current_usage: float = 0.0
     recommended_size: str = ""
-    cost_impact: dict[str, float] = field(default_factory=dict)
+    cost_impact: Dict[str, float] = field(default_factory=dict)
 
 
 # 유틸리티 함수들
 
 
 def create_simple_plan(
-    name: str, description: str, commands: list[str]
+    name: str, description: str, commands: List[str]
 ) -> ExecutionPlan:
     """간단한 실행 계획 생성 유틸리티."""
     steps = []
@@ -311,10 +312,10 @@ def create_simple_plan(
 def create_agent_response(
     agent_name: str,
     status: str = "success",
-    data: dict[str, Any] | None = None,
+    data: Optional[Dict[str, Any]] = None,
     summary: str = "",
-    recommendations: list[str] | None = None,
-    actions: list[dict[str, Any]] | None = None,
+    recommendations: Optional[List[str]] = None,
+    actions: Optional[List[Dict[str, Any]]] = None,
 ) -> AgentResponse:
     """표준 에이전트 응답 생성 유틸리티."""
     return AgentResponse(
@@ -325,4 +326,23 @@ def create_agent_response(
         summary=summary,
         recommendations=recommendations or [],
         actions=actions or [],
+    )
+
+
+def create_tool_result(
+    tool_name: str,
+    command: str,
+    status: str,
+    output: Any = None,
+    error: Optional[str] = None,
+    duration: float = 0.0,
+) -> ToolResult:
+    """도구 결과 생성 유틸리티."""
+    return ToolResult(
+        tool_name=tool_name,
+        command=command,
+        status=status,
+        output=output,
+        error=error,
+        duration=duration,
     )

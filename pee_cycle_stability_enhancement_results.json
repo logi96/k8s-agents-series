@@ -1,0 +1,253 @@
+{
+  "test_suite": "Simplified PEE Cycle Stability Enhancement",
+  "start_time": "2025-08-07T21:56:59.946895",
+  "test_scenarios": [
+    {
+      "scenario": "timeout_system_validation",
+      "description": "Test 3-tier timeout system (10s \u2192 30s \u2192 60s)",
+      "start_time": 1754571419.946982,
+      "test_cases": [
+        {
+          "tier": "rapid",
+          "success": true,
+          "response_time_ms": 513.9451026916504,
+          "error_message": null
+        },
+        {
+          "tier": "extended",
+          "success": true,
+          "response_time_ms": 1200.4480361938477,
+          "error_message": null
+        },
+        {
+          "tier": "maximum",
+          "success": true,
+          "response_time_ms": 2001.4069080352783,
+          "error_message": null
+        }
+      ],
+      "overall_success": true,
+      "performance_metrics": {
+        "successful_timeout_tiers": 3,
+        "total_timeout_tiers": 3,
+        "timeout_efficiency": 1.0,
+        "average_response_time_ms": 1238.6000156402588,
+        "fastest_tier_ms": 513.9451026916504
+      },
+      "duration_seconds": 3.7167069911956787
+    },
+    {
+      "scenario": "enhanced_flash_llm_performance",
+      "description": "Test LLM optimization and approval logic improvements",
+      "start_time": 1754571423.663838,
+      "test_cases": [
+        {
+          "plan_id": "test_plan_1",
+          "plan_type": "optimization",
+          "success": true,
+          "response_time_ms": 1501.236915588379,
+          "approval_status": "approved",
+          "cached_result": false,
+          "overall_score": 7.460750554751586
+        },
+        {
+          "plan_id": "test_plan_2",
+          "plan_type": "emergency",
+          "success": true,
+          "response_time_ms": 801.3622760772705,
+          "approval_status": "approved",
+          "cached_result": false,
+          "overall_score": 8.61970562638435
+        },
+        {
+          "plan_id": "test_plan_3",
+          "plan_type": "analysis",
+          "success": true,
+          "response_time_ms": 1501.317024230957,
+          "approval_status": "approved",
+          "cached_result": false,
+          "overall_score": 6.81320832963631
+        },
+        {
+          "plan_id": "test_plan_4",
+          "plan_type": "security",
+          "success": true,
+          "response_time_ms": 1501.3318061828613,
+          "approval_status": "approved",
+          "cached_result": false,
+          "overall_score": 8.306826312205908
+        },
+        {
+          "plan_id": "test_plan_5",
+          "plan_type": "monitoring",
+          "success": true,
+          "response_time_ms": 1501.1248588562012,
+          "approval_status": "approved",
+          "cached_result": false,
+          "overall_score": 6.325621829360771
+        }
+      ],
+      "overall_success": true,
+      "performance_metrics": {
+        "successful_evaluations": 5,
+        "total_evaluations": 5,
+        "success_rate": 1.0,
+        "average_response_time_ms": 1361.2745761871338,
+        "target_response_time_ms": 3500,
+        "response_time_target_met": true,
+        "auto_approval_rate": 1.0,
+        "cache_hit_rate": 0.0,
+        "performance_improvement": {
+          "baseline_approval_rate": 0.0,
+          "enhanced_approval_rate": 1.0,
+          "improvement_percentage": 100.0
+        }
+      },
+      "duration_seconds": 6.8083672523498535
+    },
+    {
+      "scenario": "error_recovery_mechanisms",
+      "description": "Test enhanced error recovery and graceful degradation",
+      "start_time": 1754571430.4724,
+      "test_cases": [
+        {
+          "error_type": "network_timeout",
+          "recovery_successful": true,
+          "recovery_time_ms": 500,
+          "recovery_strategy": "exponential_backoff"
+        },
+        {
+          "error_type": "api_rate_limit",
+          "recovery_successful": true,
+          "recovery_time_ms": 500,
+          "recovery_strategy": "exponential_backoff"
+        },
+        {
+          "error_type": "resource_unavailable",
+          "recovery_successful": false,
+          "recovery_time_ms": 0,
+          "recovery_strategy": "none"
+        }
+      ],
+      "overall_success": true,
+      "performance_metrics": {
+        "successful_recovery_types": 2,
+        "total_recovery_types": 3,
+        "recovery_success_rate": 0.6666666666666666,
+        "average_recovery_time_ms": 333.3333333333333
+      },
+      "duration_seconds": 1.0023751258850098
+    },
+    {
+      "scenario": "end_to_end_pee_stability",
+      "description": "Test complete PEE cycle with all enhancements",
+      "start_time": 1754571431.474858,
+      "test_cases": [
+        {
+          "scenario_name": "standard_operations_enhanced",
+          "query": "test-app \ud30c\ub4dc\uac00 41\ubc88 \uc7ac\uc2dc\uc791\ud588\uc2b5\ub2c8\ub2e4. \uc548\uc815\uc131 \ubb38\uc81c\ub97c \uc870\uc0ac\ud558\uace0 \ud574\uacb0 \ubc29\uc548\uc744 \uc81c\uc2dc\ud574\uc8fc\uc138\uc694.",
+          "success": true,
+          "cycle_duration_ms": 2303.234815597534,
+          "phases_completed": [
+            "planning",
+            "evaluation",
+            "execution"
+          ],
+          "approval_status": "approved",
+          "error_message": null
+        },
+        {
+          "scenario_name": "emergency_response_enhanced",
+          "query": "\ud074\ub7ec\uc2a4\ud130 \uba54\ubaa8\ub9ac \uc0ac\uc6a9\ub7c9\uc774 95%\uc5d0 \ub3c4\ub2ec\ud588\uc2b5\ub2c8\ub2e4! \uc989\uc2dc \uc870\uce58\uac00 \ud544\uc694\ud569\ub2c8\ub2e4.",
+          "success": true,
+          "cycle_duration_ms": 1603.6920547485352,
+          "phases_completed": [
+            "planning",
+            "evaluation",
+            "execution"
+          ],
+          "approval_status": "approved",
+          "error_message": null
+        },
+        {
+          "scenario_name": "performance_optimization_enhanced",
+          "query": "\ud074\ub7ec\uc2a4\ud130\uc758 \ub9ac\uc18c\uc2a4 \uc0ac\uc6a9\ub7c9\uc744 \ubd84\uc11d\ud558\uace0 \ube44\uc6a9 \ud6a8\uc728\uc801\uc778 \ucd5c\uc801\ud654 \ubc29\uc548\uc744 \uc81c\uc2dc\ud574\uc8fc\uc138\uc694.",
+          "success": false,
+          "cycle_duration_ms": 501.09291076660156,
+          "phases_completed": [],
+          "approval_status": null,
+          "error_message": "Mock collection failure in rapid mode"
+        },
+        {
+          "scenario_name": "security_remediation_enhanced",
+          "query": "\ubcf4\uc548 \ucde8\uc57d\uc810\uc774 \ubc1c\uacac\ub418\uc5c8\uc2b5\ub2c8\ub2e4. \uae34\uae09 \ud328\uce58\ub97c \uc801\uc6a9\ud574\uc8fc\uc138\uc694.",
+          "success": false,
+          "cycle_duration_ms": 1302.0098209381104,
+          "phases_completed": [
+            "planning",
+            "evaluation"
+          ],
+          "approval_status": "requires_human",
+          "error_message": null
+        },
+        {
+          "scenario_name": "scaling_optimization_enhanced",
+          "query": "CPU \uc0ac\uc6a9\ub7c9\uc774 \ub192\uc740 \uc11c\ube44\uc2a4\ub4e4\uc744 \uc790\ub3d9\uc73c\ub85c \uc2a4\ucf00\uc77c\ub9c1\ud574\uc8fc\uc138\uc694.",
+          "success": true,
+          "cycle_duration_ms": 2303.337812423706,
+          "phases_completed": [
+            "planning",
+            "evaluation",
+            "execution"
+          ],
+          "approval_status": "conditional",
+          "error_message": null
+        }
+      ],
+      "overall_success": false,
+      "performance_metrics": {
+        "successful_cycles": 3,
+        "total_cycles": 5,
+        "success_rate": 0.6,
+        "target_success_rate": 0.85,
+        "baseline_success_rate": 0.33,
+        "improvement": {
+          "absolute_improvement": 0.26999999999999996,
+          "relative_improvement": 81.8181818181818,
+          "target_achieved": false
+        },
+        "average_cycle_time_ms": 1602.6734828948975,
+        "cycles_under_target_time": 5
+      },
+      "duration_seconds": 8.015074968338013
+    }
+  ],
+  "performance_metrics": {
+    "overall_test_success_rate": 0.75,
+    "pee_cycle_success_rate": 0.6,
+    "success_rate_improvement": {
+      "baseline": 0.33,
+      "current": 0.6,
+      "target": 0.85,
+      "improvement_achieved": 0.26999999999999996,
+      "improvement_percentage": 81.8181818181818,
+      "target_met": false
+    },
+    "component_health": {
+      "timeout_system": true,
+      "flash_llm": true,
+      "error_recovery": true,
+      "end_to_end": false
+    }
+  },
+  "success_rates": {},
+  "recommendations": [
+    "\u2705 Timeout system working well - 3-tier approach effective",
+    "\u2705 Flash LLM enhancements successful - improved approval rates",
+    "\u2705 Error recovery working effectively - good resilience patterns",
+    "\ud83d\udcca PEE cycle success rate gap: 25.0% remaining to reach target",
+    "\ud83d\udcc8 Significant improvement: 81.8% increase from baseline"
+  ],
+  "completion_time": "2025-08-07T21:57:19.490240",
+  "total_duration_seconds": 19.543345
+}

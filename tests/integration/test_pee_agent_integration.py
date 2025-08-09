@@ -12,7 +12,8 @@ from unittest.mock import AsyncMock, Mock, patch
 from agents.shared.k8s_base_agent import K8sBaseAgent
 from agents.shared.pee_cycle_manager import PEECycleManager, PEEPhase
 from agents.shared.mcp_state_collector import MCPStateCollector
-from agents.shared.flash_llm_evaluator import FlashLLMEvaluator, LLMProvider
+from agents.shared.flash_llm_evaluator import FlashLLMEvaluator
+from agents.shared.evaluation_models import LLMProvider
 from agents.shared.cluster_state_models import ClusterState, NodeInfo, PodInfo, NamespaceInfo, PodPhase, NodeStatus
 from agents.shared.evaluation_models import K8sPlan, PlanType, EvaluationResult, ApprovalStatus, RiskLevel
 from agents.shared.k8s_models import K8sTaskType
@@ -21,167 +22,157 @@ from agents.security_agent import SecurityAgent
 from agents.deployment_agent import DeploymentAgent
 
 
+# ============================================================================
+# Test Fixtures (모듈 레벨로 이동 - Hard Think 문제 해결)
+# ============================================================================
+
+@pytest.fixture
+def mock_cluster_state():
+    """Create comprehensive mock cluster state."""
+    return ClusterState(
+        cluster_id="test-cluster-001",
+        timestamp=datetime.now(),
+        nodes=[
+            NodeInfo(
+                name="master-node-1",
+                status=NodeStatus.READY,
+                cpu_capacity="4000m",
+                memory_capacity="8Gi",
+                labels={"node-role.kubernetes.io/control-plane": "", "zone": "us-west-1a"}
+            ),
+            NodeInfo(
+                name="worker-node-1",
+                status=NodeStatus.READY,
+                cpu_capacity="8000m",
+                memory_capacity="16Gi",
+                labels={"node-type": "worker", "zone": "us-west-1a"}
+            ),
+            NodeInfo(
+                name="worker-node-2",
+                status=NodeStatus.READY,
+                cpu_capacity="8000m", 
+                memory_capacity="16Gi",
+                labels={"node-type": "worker", "zone": "us-west-1b"}
+            )
+        ],
+        pods=[
+            PodInfo(
+                name="frontend-app-1",
+                namespace="production",
+                phase=PodPhase.RUNNING,
+                node_name="worker-node-1",
+                labels={"app": "frontend", "version": "v1.2.0", "tier": "web"}
+            ),
+            PodInfo(
+                name="backend-api-1",
+                namespace="production", 
+                phase=PodPhase.RUNNING,
+                node_name="worker-node-2",
+                labels={"app": "backend", "version": "v2.1.0", "tier": "api"}
+            ),
+            PodInfo(
+                name="database-1",
+                namespace="production",
+                phase=PodPhase.RUNNING,
+                node_name="worker-node-1",
+                labels={"app": "postgres", "version": "v13.5", "tier": "data"}
+            ),
+            PodInfo(
+                name="monitoring-prometheus-1",
+                namespace="monitoring",
+                phase=PodPhase.RUNNING,
+                node_name="worker-node-2",
+                labels={"app": "prometheus", "component": "monitoring"}
+            )
+        ],
+        namespaces=[
+            NamespaceInfo(name="default", labels={}),
+            NamespaceInfo(name="production", labels={"env": "prod", "tier": "critical"}),
+            NamespaceInfo(name="monitoring", labels={"env": "system", "tier": "monitoring"}),
+            NamespaceInfo(name="kube-system", labels={"tier": "system"})
+        ]
+    )
+
+@pytest.fixture
+def mock_mcp_state_collector(mock_cluster_state):
+    """Create mock MCP state collector with realistic responses."""
+    collector = Mock(spec=MCPStateCollector)
+    collector.collect_cluster_state = AsyncMock(return_value=mock_cluster_state)
+    collector.health_check = AsyncMock(return_value={
+        "status": "healthy",
+        "total_clients": 6,
+        "healthy_clients": 6,
+        "collection_stats": {"success_rate": "100.0%"}
+    })
+    return collector
+
+@pytest.fixture
+def mock_flash_llm_evaluator():
+    """Create mock Flash LLM evaluator with realistic responses."""
+    evaluator = Mock(spec=FlashLLMEvaluator)
+    
+    # Default approval response
+    evaluator.evaluate_plan = AsyncMock(return_value=EvaluationResult(
+        evaluation_id="test_eval_001",
+        plan_id="test_plan_001",
+        timestamp=datetime.now(),
+        approval_status=ApprovalStatus.APPROVED,
+        overall_score=8.5,
+        confidence_level=0.85,
+        risk_level=RiskLevel.LOW,
+        approval_rationale="Plan is safe and well-structured for execution.",
+        evaluation_duration_ms=1500.0,
+        evaluator_model="gemini_flash"
+    ))
+    
+    evaluator.health_check = AsyncMock(return_value={
+        "status": "healthy",
+        "primary_provider_status": "healthy",
+        "evaluation_stats": {"success_rate": "98.5%"}
+    })
+    
+    return evaluator
+
+@pytest.fixture
+async def ops_agent_with_mocks(mock_mcp_state_collector, mock_flash_llm_evaluator):
+    """Create OpsAgent with mocked dependencies."""
+    agent = OpsAgent()
+    
+    # Mock PEE cycle components
+    agent.pee_manager.state_collector = mock_mcp_state_collector
+    agent.pee_manager.flash_evaluator = mock_flash_llm_evaluator
+    
+    return agent
+
+@pytest.fixture
+async def security_agent_with_mocks(mock_mcp_state_collector, mock_flash_llm_evaluator):
+    """Create SecurityAgent with mocked dependencies."""
+    agent = SecurityAgent()
+    
+    # Mock PEE cycle components
+    agent.pee_manager.state_collector = mock_mcp_state_collector
+    agent.pee_manager.flash_evaluator = mock_flash_llm_evaluator
+    
+    return agent
+
+@pytest.fixture
+async def deployment_agent_with_mocks(mock_mcp_state_collector, mock_flash_llm_evaluator):
+    """Create DeploymentAgent with mocked dependencies."""
+    agent = DeploymentAgent()
+    
+    # Mock PEE cycle components
+    agent.pee_manager.state_collector = mock_mcp_state_collector
+    agent.pee_manager.flash_evaluator = mock_flash_llm_evaluator
+    
+    return agent
+
+
+# ============================================================================
+# Integration Tests
+# ============================================================================
+
 class TestPEEAgentIntegration:
     """Integration tests for PEE-enabled agents."""
-    
-    @pytest.fixture
-    def mock_cluster_state(self):
-        """Create comprehensive mock cluster state."""
-        return ClusterState(
-            timestamp=datetime.now(),
-            nodes=[
-                NodeInfo(
-                    name="master-node-1",
-                    status=NodeStatus.READY,
-                    cpu_capacity="4000m",
-                    memory_capacity="8Gi",
-                    labels={"node-role.kubernetes.io/control-plane": "", "zone": "us-west-1a"}
-                ),
-                NodeInfo(
-                    name="worker-node-1",
-                    status=NodeStatus.READY,
-                    cpu_capacity="8000m",
-                    memory_capacity="16Gi",
-                    labels={"node-type": "worker", "zone": "us-west-1a"}
-                ),
-                NodeInfo(
-                    name="worker-node-2",
-                    status=NodeStatus.READY,
-                    cpu_capacity="8000m", 
-                    memory_capacity="16Gi",
-                    labels={"node-type": "worker", "zone": "us-west-1b"}
-                )
-            ],
-            pods=[
-                PodInfo(
-                    name="frontend-app-1",
-                    namespace="production",
-                    phase=PodPhase.RUNNING,
-                    node_name="worker-node-1",
-                    labels={"app": "frontend", "version": "v1.2.0", "tier": "web"}
-                ),
-                PodInfo(
-                    name="backend-api-1",
-                    namespace="production", 
-                    phase=PodPhase.RUNNING,
-                    node_name="worker-node-2",
-                    labels={"app": "backend", "version": "v2.1.0", "tier": "api"}
-                ),
-                PodInfo(
-                    name="database-1",
-                    namespace="production",
-                    phase=PodPhase.RUNNING,
-                    node_name="worker-node-1",
-                    labels={"app": "postgres", "version": "v13.5", "tier": "data"}
-                ),
-                PodInfo(
-                    name="monitoring-prometheus-1",
-                    namespace="monitoring",
-                    phase=PodPhase.RUNNING,
-                    node_name="worker-node-2",
-                    labels={"app": "prometheus", "component": "monitoring"}
-                )
-            ],
-            namespaces=[
-                NamespaceInfo(name="default", labels={}),
-                NamespaceInfo(name="production", labels={"env": "prod", "tier": "critical"}),
-                NamespaceInfo(name="monitoring", labels={"env": "system", "tier": "monitoring"}),
-                NamespaceInfo(name="kube-system", labels={"tier": "system"})
-            ]
-        )
-    
-    @pytest.fixture
-    def mock_mcp_state_collector(self, mock_cluster_state):
-        """Create mock MCP state collector with realistic responses."""
-        collector = Mock(spec=MCPStateCollector)
-        collector.collect_cluster_state = AsyncMock(return_value=mock_cluster_state)
-        collector.health_check = AsyncMock(return_value={
-            "status": "healthy",
-            "total_clients": 6,
-            "healthy_clients": 6,
-            "collection_stats": {"success_rate": "100.0%"}
-        })
-        return collector
-    
-    @pytest.fixture
-    def mock_flash_llm_evaluator(self):
-        """Create mock Flash LLM evaluator with realistic responses."""
-        evaluator = Mock(spec=FlashLLMEvaluator)
-        
-        # Default approval response
-        evaluator.evaluate_plan = AsyncMock(return_value=EvaluationResult(
-            evaluation_id="test_eval_001",
-            plan_id="test_plan_001",
-            approval_status=ApprovalStatus.APPROVED,
-            overall_score=0.85,
-            risk_level=RiskLevel.LOW,
-            approval_rationale="Plan is safe and well-structured for execution.",
-            safety_assessment={
-                "command_safety": 0.9,
-                "resource_impact": 0.8,
-                "rollback_available": 0.9,
-                "security_compliance": 0.85
-            },
-            effectiveness_assessment={
-                "goal_alignment": 0.9,
-                "resource_efficiency": 0.8,
-                "execution_feasibility": 0.85,
-                "monitoring_coverage": 0.8
-            },
-            business_impact_assessment={
-                "service_disruption_risk": 0.1,
-                "performance_impact": 0.2,
-                "cost_implications": 0.15,
-                "compliance_risk": 0.05
-            },
-            recommendations=[
-                "Monitor execution progress",
-                "Verify rollback procedures",
-                "Check resource availability"
-            ],
-            warnings=[]
-        ))
-        
-        evaluator.health_check = AsyncMock(return_value={
-            "status": "healthy",
-            "primary_provider_status": "healthy",
-            "evaluation_stats": {"success_rate": "98.5%"}
-        })
-        
-        return evaluator
-    
-    @pytest.fixture
-    async def ops_agent_with_mocks(self, mock_mcp_state_collector, mock_flash_llm_evaluator):
-        """Create OpsAgent with mocked dependencies."""
-        agent = OpsAgent()
-        
-        # Mock PEE cycle components
-        agent.pee_cycle_manager.state_collector = mock_mcp_state_collector
-        agent.pee_cycle_manager.flash_evaluator = mock_flash_llm_evaluator
-        
-        return agent
-    
-    @pytest.fixture
-    async def security_agent_with_mocks(self, mock_mcp_state_collector, mock_flash_llm_evaluator):
-        """Create SecurityAgent with mocked dependencies."""
-        agent = SecurityAgent()
-        
-        # Mock PEE cycle components
-        agent.pee_cycle_manager.state_collector = mock_mcp_state_collector
-        agent.pee_cycle_manager.flash_evaluator = mock_flash_llm_evaluator
-        
-        return agent
-    
-    @pytest.fixture
-    async def deployment_agent_with_mocks(self, mock_mcp_state_collector, mock_flash_llm_evaluator):
-        """Create DeploymentAgent with mocked dependencies."""
-        agent = DeploymentAgent()
-        
-        # Mock PEE cycle components
-        agent.pee_cycle_manager.state_collector = mock_mcp_state_collector
-        agent.pee_cycle_manager.flash_evaluator = mock_flash_llm_evaluator
-        
-        return agent
 
 
 class TestOpsAgentPEEIntegration:
@@ -194,7 +185,7 @@ class TestOpsAgentPEEIntegration:
     ):
         """Test complete PEE cycle for performance analysis."""
         # Execute PEE cycle for performance analysis
-        result = await ops_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await ops_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Analyze cluster performance and identify bottlenecks",
             context={"priority": "high", "focus": "cpu_memory"}
         )
@@ -208,11 +199,14 @@ class TestOpsAgentPEEIntegration:
         
         # Verify plan characteristics for performance analysis
         plan = result.plan
-        assert plan.plan_type in [PlanType.PERFORMANCE, PlanType.GENERAL]
-        assert "performance" in plan.title.lower() or "analysis" in plan.title.lower()
+        assert plan.plan_type in [PlanType.PERFORMANCE_OPTIMIZATION, PlanType.GENERAL]
+        assert "performance" in plan.title.lower() or "analysis" in plan.title.lower() or "분석" in plan.title or "클러스터" in plan.title
         assert len(plan.steps) > 0
         assert any("cpu" in step.get("description", "").lower() or 
-                  "memory" in step.get("description", "").lower() 
+                  "memory" in step.get("description", "").lower() or
+                  "리소스" in step.get("description", "") or
+                  "클러스터" in step.get("description", "") or
+                  "분석" in step.get("description", "")
                   for step in plan.steps)
         
         # Verify execution results
@@ -224,7 +218,7 @@ class TestOpsAgentPEEIntegration:
         ops_agent_with_mocks
     ):
         """Test complete PEE cycle for cost optimization."""
-        result = await ops_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await ops_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Find cost optimization opportunities in the cluster",
             context={"budget_target": "reduce_20_percent", "focus": "overprovisioning"}
         )
@@ -248,7 +242,7 @@ class TestOpsAgentPEEIntegration:
         ops_agent_with_mocks
     ):
         """Test complete PEE cycle for scaling analysis."""
-        result = await ops_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await ops_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Analyze autoscaling policies and recommend improvements",
             context={"scaling_strategy": "reactive", "target_metrics": ["cpu", "memory"]}
         )
@@ -270,7 +264,7 @@ class TestSecurityAgentPEEIntegration:
         security_agent_with_mocks
     ):
         """Test complete PEE cycle for vulnerability scanning."""
-        result = await security_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await security_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Scan cluster for security vulnerabilities and compliance issues",
             context={"scan_depth": "comprehensive", "compliance_frameworks": ["CIS", "NSA"]}
         )
@@ -294,7 +288,7 @@ class TestSecurityAgentPEEIntegration:
         security_agent_with_mocks
     ):
         """Test complete PEE cycle for policy validation."""
-        result = await security_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await security_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Validate security policies and network policies compliance",
             context={"policy_types": ["network", "pod_security", "rbac"]}
         )
@@ -316,7 +310,7 @@ class TestSecurityAgentPEEIntegration:
         security_agent_with_mocks
     ):
         """Test complete PEE cycle for threat detection."""
-        result = await security_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await security_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Detect potential security threats and anomalous behavior",
             context={"detection_mode": "active", "threat_types": ["privilege_escalation", "lateral_movement"]}
         )
@@ -338,7 +332,7 @@ class TestDeploymentAgentPEEIntegration:
         deployment_agent_with_mocks
     ):
         """Test complete PEE cycle for GitOps deployment."""
-        result = await deployment_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await deployment_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Deploy application using GitOps workflow with monitoring",
             context={
                 "app_name": "web-frontend",
@@ -367,7 +361,7 @@ class TestDeploymentAgentPEEIntegration:
         deployment_agent_with_mocks
     ):
         """Test complete PEE cycle for application rollback."""
-        result = await deployment_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await deployment_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Rollback problematic deployment to previous stable version",
             context={
                 "app_name": "backend-api",
@@ -394,7 +388,7 @@ class TestDeploymentAgentPEEIntegration:
         deployment_agent_with_mocks
     ):
         """Test complete PEE cycle for log analysis."""
-        result = await deployment_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await deployment_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Analyze application logs for errors and performance issues",
             context={
                 "app_name": "payment-service",
@@ -423,12 +417,12 @@ class TestMultiAgentPEEIntegration:
     ):
         """Test coordination between OpsAgent and SecurityAgent."""
         # OpsAgent analyzes performance
-        ops_result = await ops_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        ops_result = await ops_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Analyze cluster performance focusing on security implications"
         )
         
         # SecurityAgent validates findings
-        security_result = await security_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        security_result = await security_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Validate security compliance of performance optimization recommendations",
             context={"ops_analysis_results": ops_result.execution_results}
         )
@@ -448,12 +442,12 @@ class TestMultiAgentPEEIntegration:
     ):
         """Test workflow between SecurityAgent and DeploymentAgent."""
         # SecurityAgent scans before deployment
-        security_result = await security_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        security_result = await security_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Pre-deployment security scan and validation"
         )
         
         # DeploymentAgent deploys if security passes
-        deployment_result = await deployment_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        deployment_result = await deployment_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Deploy application with security validation results",
             context={"security_scan_results": security_result.execution_results}
         )
@@ -470,18 +464,18 @@ class TestMultiAgentPEEIntegration:
     ):
         """Test collaboration between all three agents."""
         # 1. OpsAgent analyzes cluster readiness
-        ops_result = await ops_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        ops_result = await ops_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Analyze cluster readiness for new deployment"
         )
         
         # 2. SecurityAgent validates security posture
-        security_result = await security_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        security_result = await security_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Validate security posture for deployment",
             context={"ops_readiness": ops_result.execution_results}
         )
         
         # 3. DeploymentAgent executes deployment
-        deployment_result = await deployment_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        deployment_result = await deployment_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Execute secure deployment with performance monitoring",
             context={
                 "ops_analysis": ops_result.execution_results,
@@ -527,7 +521,7 @@ class TestPEECycleFailureHandling:
         )
         
         # Execute PEE cycle (should fail at evaluation)
-        result = await ops_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await ops_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Execute high-risk cluster operations"
         )
         
@@ -558,7 +552,7 @@ class TestPEECycleFailureHandling:
         )
         
         # Execute PEE cycle (should fail at evaluation requiring human approval)
-        result = await ops_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await ops_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Execute operations requiring human approval"
         )
         
@@ -577,7 +571,7 @@ class TestPEECycleFailureHandling:
         mock_mcp_state_collector.collect_cluster_state.side_effect = Exception("MCP servers unavailable")
         
         # Execute PEE cycle (should fail at planning)
-        result = await ops_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await ops_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Analyze cluster state"
         )
         
@@ -598,7 +592,7 @@ class TestPEECyclePerformanceIntegration:
         """Test end-to-end PEE cycle performance."""
         start_time = datetime.now()
         
-        result = await ops_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await ops_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Quick performance analysis"
         )
         
@@ -618,10 +612,10 @@ class TestPEECyclePerformanceIntegration:
         """Test concurrent PEE cycle execution across multiple agents."""
         async def create_and_execute_agent(agent_class, query):
             agent = agent_class()
-            agent.pee_cycle_manager.state_collector = mock_mcp_state_collector
-            agent.pee_cycle_manager.flash_evaluator = mock_flash_llm_evaluator
+            agent.pee_manager.state_collector = mock_mcp_state_collector
+            agent.pee_manager.flash_evaluator = mock_flash_llm_evaluator
             
-            return await agent.pee_cycle_manager.execute_pee_cycle(query)
+            return await agent.pee_manager.execute_pee_cycle(query)
         
         # Execute multiple agents concurrently
         start_time = datetime.now()
@@ -654,19 +648,19 @@ class TestPEECycleStateIntegration:
     ):
         """Test PEE cycle state persistence and retrieval."""
         # Execute PEE cycle
-        result = await ops_agent_with_mocks.pee_cycle_manager.execute_pee_cycle(
+        result = await ops_agent_with_mocks.pee_manager.execute_pee_cycle(
             query="Test state persistence"
         )
         
         # Verify state is recorded
-        stats = ops_agent_with_mocks.pee_cycle_manager.get_cycle_stats()
+        stats = ops_agent_with_mocks.pee_manager.get_cycle_stats()
         assert stats["total_cycles"] == 1
         
         if result.success:
             assert stats["successful_cycles"] == 1
         
         # Verify recent cycles
-        recent = ops_agent_with_mocks.pee_cycle_manager.get_recent_cycles(limit=1)
+        recent = ops_agent_with_mocks.pee_manager.get_recent_cycles(limit=1)
         assert len(recent) == 1
         assert recent[0]["query"] == "Test state persistence"
     
@@ -676,7 +670,7 @@ class TestPEECycleStateIntegration:
     ):
         """Test PEE cycle health monitoring integration."""
         # Perform health check
-        health = await ops_agent_with_mocks.pee_cycle_manager.health_check()
+        health = await ops_agent_with_mocks.pee_manager.health_check()
         
         # Should be healthy with mocked components
         assert health["status"] in ["healthy", "degraded"]

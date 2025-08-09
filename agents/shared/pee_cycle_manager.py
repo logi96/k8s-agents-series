@@ -33,6 +33,18 @@ try:
 except ImportError:
     USE_ENHANCED_COLLECTOR = False
 
+# Import from new modular architecture (Phase 6B)
+# For compatibility, we maintain local definitions but import clean versions
+try:
+    from .pee_models import (
+        PEEPhase as PEEPhase_v2,
+        ExecutionStatus as ExecutionStatus_v2, 
+        PEECycleState as PEECycleState_v2
+    )
+    PEE_MODELS_V2_AVAILABLE = True
+except ImportError:
+    PEE_MODELS_V2_AVAILABLE = False
+
 
 class PEEPhase(Enum):
     """Phases of the Plan-Evaluate-Execute cycle."""

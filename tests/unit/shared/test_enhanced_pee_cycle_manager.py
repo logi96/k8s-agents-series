@@ -178,6 +178,7 @@ class TestEnhancedPEECycleManager:
         """Create mock cluster state."""
         from datetime import datetime
         return ClusterState(
+            cluster_id="test-cluster-001",
             timestamp=datetime.now(),
             collection_duration_ms=50.0,
             nodes=[],
@@ -456,6 +457,7 @@ class TestErrorRecoveryIntegration:
                 # Mock state collector
                 enhanced_manager.state_collector = AsyncMock()
                 enhanced_manager.state_collector.collect_cluster_state.return_value = ClusterState(
+                    cluster_id="test-cluster-enhanced",
                     timestamp=datetime.now(),
                     collection_duration_ms=25.0,
                     nodes=[], pods=[], namespaces=[], metrics=[],
@@ -527,6 +529,7 @@ class TestEnhancedPEECyclePerformance:
                     enhanced_manager.state_collector.collect_cluster_state.side_effect = [
                         Exception("Initial failure"), 
                         ClusterState(
+                            cluster_id="test-cluster-recovery",
                             timestamp=datetime.now(),
                             collection_duration_ms=30.0,
                             nodes=[], pods=[], namespaces=[], metrics=[],
@@ -536,6 +539,7 @@ class TestEnhancedPEECyclePerformance:
                 else:
                     # Normal success
                     enhanced_manager.state_collector.collect_cluster_state.return_value = ClusterState(
+                        cluster_id="test-cluster-normal",
                         timestamp=datetime.now(),
                         collection_duration_ms=25.0,
                         nodes=[], pods=[], namespaces=[], metrics=[],

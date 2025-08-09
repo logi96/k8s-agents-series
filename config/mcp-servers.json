@@ -1,13 +1,20 @@
 {
   "kubernetes-mcp-server": {
     "command": "/Users/tw.kim/.nvm/versions/node/v22.14.0/bin/node",
-    "args": ["/Users/tw.kim/Documents/AGA/test/k8s-agents-series/third-party/mcp-server-kubernetes/dist/index.js"],
+    "args": [
+      "/Users/tw.kim/Documents/AGA/test/k8s-agents-series/third-party/mcp-server-kubernetes/dist/index.js"
+    ],
     "env": {
       "KUBECONFIG": "/Users/tw.kim/.kube/config"
     },
     "description": "Kubernetes MCP server for cluster operations (v2.7.0 - security fixed)",
     "version": "2.7.0",
-    "security_status": "vulnerabilities_fixed"
+    "security_status": "vulnerabilities_fixed",
+    "timeout_seconds": 45,
+    "max_retries": 3,
+    "retry_delay": 3.0,
+    "health_check_interval": 60.0,
+    "reason": "Node.js 서버, 초기화 시간 고려"
   },
   "kom-mcp-server": {
     "command": "./third-party/kom/kom-mcp-server",
@@ -22,7 +29,12 @@
     "version": "0.0.1",
     "official_support": true,
     "repository": "https://github.com/weibaohui/kom",
-    "mcp_registry": "https://mcpservers.org/servers/weibaohui/kom"
+    "mcp_registry": "https://mcpservers.org/servers/weibaohui/kom",
+    "timeout_seconds": 30,
+    "max_retries": 5,
+    "retry_delay": 2.0,
+    "health_check_interval": 45.0,
+    "reason": "Go 바이너리, 빠른 시작"
   },
   "kubescape-mcp-server": {
     "command": "./third-party/kubescope_mcp/kubescape-mcp-server/kubescape-mcp-server",
@@ -37,18 +49,80 @@
     "repository": "https://github.com/kubescape/kubescape",
     "features": [
       "security_scanning",
-      "compliance_checking", 
+      "compliance_checking",
       "vulnerability_assessment",
       "framework_support"
     ],
-    "frameworks": ["nsa", "mitre", "cis", "pci-dss"],
-    "tools": ["scan_security", "check_compliance", "scan_vulnerabilities"],
+    "frameworks": [
+      "nsa",
+      "mitre",
+      "cis",
+      "pci-dss"
+    ],
+    "tools": [
+      "scan_security",
+      "check_compliance",
+      "scan_vulnerabilities"
+    ],
     "implementation_status": "complete",
     "scan_capabilities": {
-      "targets": ["cluster", "namespace", "workload"],
+      "targets": [
+        "cluster",
+        "namespace",
+        "workload"
+      ],
       "async_support": true,
       "large_cluster_optimized": true,
       "timeout_seconds": 300
-    }
+    },
+    "timeout_seconds": 60,
+    "max_retries": 3,
+    "retry_delay": 5.0,
+    "health_check_interval": 90.0,
+    "reason": "보안 스캔 도구, 초기화 시간 길음"
+  },
+  "victoriametrics-mcp-server": {
+    "command": "./third-party/mcp-victoriametrics/mcp-victoriametrics",
+    "args": ["--listen=:8080"],
+    "env": {
+      "VM_INSTANCE_ENTRYPOINT": "https://play.victoriametrics.com",
+      "VM_INSTANCE_TYPE": "cluster",
+      "MCP_SERVER_MODE": "http"
+    },
+    "mode": "http",
+    "port": 8080,
+    "url": "http://localhost:8080/mcp",
+    "description": "VictoriaMetrics MCP server for time-series metrics and AI-powered performance analysis",
+    "version": "1.0.0",
+    "official_support": true,
+    "repository": "https://github.com/VictoriaMetrics-Community/mcp-victoriametrics",
+    "features": [
+      "metrics_query",
+      "time_series_analysis",
+      "ai_anomaly_detection",
+      "performance_trends",
+      "alerting_rules"
+    ],
+    "tools": [
+      "query",
+      "query_range",
+      "metrics",
+      "labels",
+      "series",
+      "alerts",
+      "rules"
+    ],
+    "implementation_status": "complete",
+    "performance": {
+      "response_time_ms": 1200,
+      "memory_usage_mb": 88,
+      "compression_ratio": "30-60%",
+      "query_performance": "3x faster than Prometheus"
+    },
+    "timeout_seconds": 30,
+    "max_retries": 3,
+    "retry_delay": 2.0,
+    "health_check_interval": 60.0,
+    "reason": "HTTP MCP, 외부 연결 고려"
   }
 }

@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 from weakref import WeakSet
 
+import aiohttp
+
 # Import error handling
 from .mcp_errors import (
     MCPClientError,
@@ -31,6 +33,7 @@ from .mcp_errors import (
     create_typed_exception,
     get_error_classifier,
 )
+from .victoriametrics_mcp_client import VictoriaMetricsMCPClient
 
 
 class MCPServerStatus(Enum):
@@ -49,8 +52,9 @@ class MCPServerConfig:
     command: str
     args: List[str]
     env: Dict[str, str]
-    mode: str = "stdio"
+    mode: str = "stdio"  # "stdio" or "http"
     port: Optional[int] = None
+    url: Optional[str] = None  # HTTP URL for http mode
     max_retries: int = 5
     retry_delay: float = 2.0
     timeout: float = 30.0
@@ -644,16 +648,332 @@ class EnhancedMCPServer:
         return self.stats
 
 
+class HttpMCPServer:
+    """HTTP 기반 MCP 서버 래퍼.
+    
+    VictoriaMetrics와 같은 HTTP 기반 MCP 서버를 위한 전용 클래스.
+    stdio 타임아웃 문제가 없는 HTTP 통신을 사용합니다.
+    """
+    
+    def __init__(self, config: MCPServerConfig):
+        """Initialize HTTP MCP server."""
+        self.config = config
+        self.logger = logging.getLogger(f"mcp.{config.name}")
+        
+        # Status management
+        self.status = MCPServerStatus.STOPPED
+        self.stats = MCPConnectionStats(config.name, MCPServerStatus.STOPPED)
+        
+        # HTTP client management
+        self.http_client: Optional[VictoriaMetricsMCPClient] = None
+        self.mcp_url = config.url or f"http://localhost:{config.port or 8080}/mcp"
+        
+        # Health monitoring
+        self.health_check_task: Optional[asyncio.Task] = None
+        self.shutdown_event = asyncio.Event()
+        
+        # Auto-reconnection
+        self.reconnection_task: Optional[asyncio.Task] = None
+        self.max_consecutive_failures = 3
+        self.consecutive_failures = 0
+
+    async def start(self) -> bool:
+        """Start HTTP MCP server connection."""
+        if self.status == MCPServerStatus.RUNNING:
+            return True
+            
+        try:
+            self.status = MCPServerStatus.STARTING
+            self.stats.status = MCPServerStatus.STARTING
+            
+            # Create HTTP client
+            self.http_client = VictoriaMetricsMCPClient(self.mcp_url)
+            
+            # Test connection
+            async with self.http_client as client:
+                connection_result = await client.test_connection()
+                
+                if connection_result.get("status") != "connected":
+                    raise Exception(f"HTTP MCP server connection failed: {connection_result.get('error', 'unknown')}")
+            
+            # Start health monitoring
+            await self._start_health_monitoring()
+            
+            self.status = MCPServerStatus.RUNNING
+            self.stats.status = MCPServerStatus.RUNNING
+            self.stats.start_time = datetime.now()
+            self.consecutive_failures = 0
+            
+            self.logger.info(f"HTTP MCP server {self.config.name} started successfully")
+            return True
+            
+        except Exception as e:
+            self.status = MCPServerStatus.ERROR
+            self.stats.status = MCPServerStatus.ERROR
+            self.stats.last_error = str(e)
+            self.consecutive_failures += 1
+            
+            self.logger.error(f"Failed to start HTTP MCP server {self.config.name}: {str(e)}")
+            
+            # Attempt auto-reconnection if not too many failures
+            if self.consecutive_failures < self.max_consecutive_failures:
+                await self._schedule_reconnection()
+                
+            return False
+
+    async def _start_health_monitoring(self) -> None:
+        """Start health monitoring task."""
+        try:
+            self.health_check_task = asyncio.create_task(
+                self._health_monitor_loop(),
+                name=f"http-health-monitor-{self.config.name}"
+            )
+        except Exception as e:
+            self.logger.error(f"Failed to start health monitoring for {self.config.name}: {str(e)}")
+
+    async def _health_monitor_loop(self) -> None:
+        """Health monitoring loop for HTTP server."""
+        try:
+            while not self.shutdown_event.is_set() and self.status == MCPServerStatus.RUNNING:
+                try:
+                    # Wait for health check interval
+                    await asyncio.wait_for(
+                        self.shutdown_event.wait(),
+                        timeout=self.config.health_check_interval
+                    )
+                    break  # Shutdown requested
+                    
+                except asyncio.TimeoutError:
+                    # Time to do health check
+                    await self._perform_health_check()
+                    
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            self.logger.error(f"HTTP health monitor loop failed for {self.config.name}: {str(e)}")
+
+    async def _perform_health_check(self) -> None:
+        """Perform HTTP health check."""
+        try:
+            if not self.http_client:
+                self.logger.error(f"No HTTP client for {self.config.name}, scheduling reconnection")
+                self.status = MCPServerStatus.ERROR
+                await self._schedule_reconnection()
+                return
+            
+            start_time = time.time()
+            try:
+                async with self.http_client as client:
+                    health_result = await asyncio.wait_for(
+                        client.health_check(),
+                        timeout=5.0  # Short timeout for health check
+                    )
+                
+                response_time = (time.time() - start_time) * 1000
+                self._update_response_time(response_time)
+                
+                if health_result.get("status") in ["connected", "healthy"]:
+                    self.stats.health_score = min(100.0, self.stats.health_score + 1.0)
+                    self.consecutive_failures = 0
+                else:
+                    self._handle_health_check_failure()
+                    
+            except asyncio.TimeoutError:
+                self.logger.warning(f"HTTP health check timeout for {self.config.name}")
+                self._handle_health_check_failure()
+                
+        except Exception as e:
+            self.logger.error(f"HTTP health check failed for {self.config.name}: {str(e)}")
+            self._handle_health_check_failure()
+
+    def _handle_health_check_failure(self) -> None:
+        """Handle health check failure."""
+        self.consecutive_failures += 1
+        self.stats.health_score = max(0.0, self.stats.health_score - 10.0)
+        
+        if self.consecutive_failures >= self.max_consecutive_failures:
+            self.logger.error(f"Too many consecutive failures for {self.config.name}, scheduling reconnection")
+            asyncio.create_task(self._schedule_reconnection())
+
+    async def _schedule_reconnection(self) -> None:
+        """Schedule automatic reconnection."""
+        if self.reconnection_task and not self.reconnection_task.done():
+            return  # Already reconnecting
+            
+        self.status = MCPServerStatus.RECONNECTING
+        self.stats.status = MCPServerStatus.RECONNECTING
+        
+        self.reconnection_task = asyncio.create_task(
+            self._reconnection_loop(),
+            name=f"http-reconnection-{self.config.name}"
+        )
+
+    async def _reconnection_loop(self) -> None:
+        """Automatic reconnection loop for HTTP server."""
+        try:
+            for attempt in range(self.config.max_retries):
+                if self.shutdown_event.is_set():
+                    break
+                    
+                self.logger.info(f"Attempting HTTP reconnection {attempt + 1}/{self.config.max_retries} for {self.config.name}")
+                
+                # Wait before retry
+                if attempt > 0:
+                    delay = self.config.retry_delay * (2 ** (attempt - 1))  # Exponential backoff
+                    await asyncio.sleep(min(delay, 30.0))  # Max 30 seconds
+                
+                # Try to start again
+                if await self.start():
+                    self.logger.info(f"HTTP reconnection successful for {self.config.name}")
+                    self.stats.reconnection_count += 1
+                    return
+                    
+            # All retries failed
+            self.logger.error(f"All HTTP reconnection attempts failed for {self.config.name}")
+            self.status = MCPServerStatus.ERROR
+            self.stats.status = MCPServerStatus.ERROR
+            
+        except Exception as e:
+            self.logger.error(f"HTTP reconnection loop failed for {self.config.name}: {str(e)}")
+            self.status = MCPServerStatus.ERROR
+            self.stats.status = MCPServerStatus.ERROR
+
+    async def send_request(self, request: Dict[str, Any], timeout: Optional[float] = None) -> Dict[str, Any]:
+        """Send HTTP request with timeout and error handling."""
+        if self.status != MCPServerStatus.RUNNING:
+            raise MCPClientError(f"HTTP MCP server {self.config.name} not running (status: {self.status.value})")
+        
+        if not self.http_client:
+            raise MCPClientError(f"HTTP client not initialized for {self.config.name}")
+        
+        request_timeout = timeout or self.config.timeout
+        start_time = time.time()
+        
+        try:
+            async with self.http_client as client:
+                # Map generic request to specific VictoriaMetrics method calls
+                method = request.get("method", "")
+                params = request.get("params", {})
+                
+                if method == "tools/list":
+                    response = await client.test_connection()
+                elif method == "tools/call":
+                    tool_name = params.get("name", "")
+                    arguments = params.get("arguments", {})
+                    
+                    if tool_name == "query":
+                        response = await client.query_metrics(
+                            arguments.get("query", "up"),
+                            arguments.get("time")
+                        )
+                    elif tool_name == "query_range":
+                        response = await client.query_range(
+                            arguments.get("query", "up"),
+                            arguments.get("start", datetime.now().isoformat()),
+                            arguments.get("end", datetime.now().isoformat()),
+                            arguments.get("step", "1m")
+                        )
+                    elif tool_name == "metrics":
+                        response = await client.get_metrics_list()
+                    elif tool_name == "labels":
+                        response = await client.get_labels(arguments.get("label"))
+                    elif tool_name == "series":
+                        response = await client.get_series(arguments.get("match", "up"))
+                    else:
+                        response = await client.health_check()
+                else:
+                    # Default to health check
+                    response = await client.health_check()
+            
+            # Update statistics
+            response_time = (time.time() - start_time) * 1000
+            self._update_response_time(response_time)
+            self.stats.successful_requests += 1
+            self.stats.last_request_time = datetime.now()
+            
+            return {
+                "jsonrpc": "2.0",
+                "id": request.get("id", 1),
+                "result": response
+            }
+            
+        except asyncio.TimeoutError:
+            self.stats.failed_requests += 1
+            error_info = classify_and_create_error_info(
+                f"HTTP request timeout after {request_timeout} seconds",
+                context={"operation": "send_http_request", "server": self.config.name, "timeout": request_timeout}
+            )
+            raise create_typed_exception(error_info)
+            
+        except Exception as e:
+            self.stats.failed_requests += 1
+            self.stats.last_error = str(e)
+            error_info = classify_and_create_error_info(
+                f"HTTP request failed: {str(e)}",
+                context={"operation": "send_http_request", "server": self.config.name}
+            )
+            raise create_typed_exception(error_info)
+
+    def _update_response_time(self, response_time: float) -> None:
+        """Update average response time."""
+        if self.stats.successful_requests <= 1:
+            self.stats.average_response_time = response_time
+        else:
+            # Exponential moving average
+            alpha = 0.2
+            self.stats.average_response_time = (
+                alpha * response_time + 
+                (1 - alpha) * self.stats.average_response_time
+            )
+
+    async def stop(self) -> None:
+        """Stop HTTP MCP server gracefully."""
+        try:
+            self.logger.info(f"Stopping HTTP MCP server {self.config.name}")
+            
+            # Set shutdown event
+            self.shutdown_event.set()
+            
+            # Cancel tasks
+            tasks = [self.health_check_task, self.reconnection_task]
+            
+            for task in tasks:
+                if task and not task.done():
+                    task.cancel()
+            
+            # Wait for tasks to complete
+            if tasks:
+                await asyncio.gather(*[task for task in tasks if task], return_exceptions=True)
+            
+            # Close HTTP client
+            if self.http_client:
+                # VictoriaMetricsMCPClient handles its own cleanup in __aexit__
+                self.http_client = None
+            
+            self.status = MCPServerStatus.STOPPED
+            self.stats.status = MCPServerStatus.STOPPED
+            
+            self.logger.info(f"HTTP MCP server {self.config.name} stopped successfully")
+            
+        except Exception as e:
+            self.logger.error(f"Error stopping HTTP MCP server {self.config.name}: {str(e)}")
+
+    def get_stats(self) -> MCPConnectionStats:
+        """Get connection statistics."""
+        return self.stats
+
+
 class EnhancedMCPContextManager:
     """Enhanced MCP Context Manager for 4-server simultaneous management.
     
     핵심 기능:
     1. 4개 MCP 서버 동시 관리 (kubernetes, kom, kubescape, victoriametrics)
-    2. Connection pooling and centralized management
-    3. 100% stdio timeout resolution
-    4. Auto-reconnection with exponential backoff
-    5. Real-time health monitoring
-    6. Zero mock data guarantee
+    2. HTTP 및 stdio 프로토콜 모두 지원 (VictoriaMetrics: HTTP, 나머지: stdio)
+    3. Connection pooling and centralized management
+    4. 100% stdio timeout resolution
+    5. Auto-reconnection with exponential backoff
+    6. Real-time health monitoring
+    7. Zero mock data guarantee
     """
     
     def __init__(self, config_path: Optional[Path] = None):
@@ -662,8 +982,9 @@ class EnhancedMCPContextManager:
         self.config_path = config_path or Path(__file__).parent.parent.parent / "config" / "mcp-servers.json"
         
         # Server management
-        self.servers: Dict[str, EnhancedMCPServer] = {}
+        self.servers: Dict[str, Any] = {}  # Can hold either EnhancedMCPServer or HttpMCPServer
         self.server_configs: Dict[str, MCPServerConfig] = {}
+        self.server_types: Dict[str, str] = {}  # Track server protocol types
         
         # Global management
         self.is_running = False
@@ -694,17 +1015,28 @@ class EnhancedMCPContextManager:
             with open(self.config_path) as f:
                 config_data = json.load(f)
             
-            # Phase 1: Load only implemented servers (No mock data)
+            # Load all configured servers with HTTP support
             for server_name, server_config in config_data.items():
                 try:
+                    # Special handling for VictoriaMetrics (HTTP mode)
+                    if "victoriametrics" in server_name.lower():
+                        mode = "http"
+                        url = server_config.get("url", "http://localhost:8080/mcp")
+                        port = server_config.get("port", 8080)
+                    else:
+                        mode = server_config.get("mode", "stdio")
+                        url = server_config.get("url")
+                        port = server_config.get("port")
+                    
                     # Convert to MCPServerConfig
                     config = MCPServerConfig(
                         name=server_name,
                         command=server_config["command"],
                         args=server_config.get("args", []),
                         env=server_config.get("env", {}),
-                        mode=server_config.get("mode", "stdio"),
-                        port=server_config.get("port"),
+                        mode=mode,
+                        port=port,
+                        url=url,
                         max_retries=server_config.get("max_retries", 5),
                         retry_delay=server_config.get("retry_delay", 2.0),
                         timeout=server_config.get("timeout", 30.0),
@@ -748,9 +1080,16 @@ class EnhancedMCPContextManager:
             start_results = {}
             
             try:
-                # Create server instances
+                # Create server instances based on protocol type
                 for name, config in self.server_configs.items():
-                    self.servers[name] = EnhancedMCPServer(config)
+                    if config.mode == "http":
+                        # HTTP-based MCP server (e.g., VictoriaMetrics)
+                        self.servers[name] = HttpMCPServer(config)
+                        self.server_types[name] = "http"
+                    else:
+                        # stdio-based MCP server (default)
+                        self.servers[name] = EnhancedMCPServer(config) 
+                        self.server_types[name] = "stdio"
                 
                 # Start all servers in parallel
                 start_tasks = [

@@ -7,7 +7,7 @@ BaseAgent와 함께 TeamB/TeamC가 사용할 핵심 컴포넌트입니다.
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 from .data_models import Recommendation, TaskType
 
@@ -51,7 +51,7 @@ def k8s_task_to_base_task(k8s_task: K8sTaskType) -> TaskType:
     return mapping[k8s_task]
 
 
-def base_task_to_k8s_task(base_task: TaskType) -> K8sTaskType | None:
+def base_task_to_k8s_task(base_task: TaskType) -> Optional[K8sTaskType]:
     """TaskType을 K8sTaskType으로 변환 (K8s 관련만)."""
     mapping = {
         TaskType.OPERATIONS: K8sTaskType.OPERATIONS,
@@ -92,13 +92,13 @@ class K8sSeverity(Enum):
 class K8sContext:
     """K8s 작업 컨텍스트."""
 
-    namespace: str | None = None
-    cluster: str | None = None
-    resource_type: K8sResourceType | None = None
-    resource_name: str | None = None
-    time_range: dict[str, str] | None = None
-    labels: dict[str, str] = field(default_factory=dict)
-    annotations: dict[str, str] = field(default_factory=dict)
+    namespace: Optional[str] = None
+    cluster: Optional[str] = None
+    resource_type: Optional[K8sResourceType] = None
+    resource_name: Optional[str] = None
+    time_range: Optional[Dict[str, str]] = None
+    labels: Dict[str, str] = field(default_factory=dict)
+    annotations: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -112,7 +112,7 @@ class K8sMetric:
     resource_name: str
     namespace: str
     timestamp: datetime = field(default_factory=datetime.now)
-    labels: dict[str, str] = field(default_factory=dict)
+    labels: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -122,32 +122,32 @@ class K8sAgentResponse:
     status: str  # success, error, warning
     agent_name: str
     task_type: K8sTaskType
-    data: dict[str, Any] = field(default_factory=dict)
+    data: Dict[str, Any] = field(default_factory=dict)
     summary: str = ""
-    recommendations: list[str] = field(default_factory=list)
-    actions: list[dict[str, Any]] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
+    recommendations: List[str] = field(default_factory=list)
+    actions: List[Dict[str, Any]] = field(default_factory=list)
+    errors: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
     execution_time: float = 0.0
     timestamp: datetime = field(default_factory=datetime.now)
 
     # K8s 전용 필드
-    k8s_context: K8sContext | None = None
-    metrics: list[K8sMetric] = field(default_factory=list)
-    resources_affected: list[dict[str, str]] = field(default_factory=list)
+    k8s_context: Optional[K8sContext] = None
+    metrics: List[K8sMetric] = field(default_factory=list)
+    resources_affected: List[Dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
 class K8sRecommendation(Recommendation):
     """K8s 전용 권장사항."""
 
-    resource_type: K8sResourceType | None = None
-    namespace: str | None = None
-    cluster: str | None = None
+    resource_type: Optional[K8sResourceType] = None
+    namespace: Optional[str] = None
+    cluster: Optional[str] = None
     severity: K8sSeverity = K8sSeverity.MEDIUM
-    kubectl_commands: list[str] = field(default_factory=list)
-    manifest_changes: list[dict[str, Any]] = field(default_factory=list)
-    estimated_impact: dict[str, Any] = field(default_factory=dict)
+    kubectl_commands: List[str] = field(default_factory=list)
+    manifest_changes: List[Dict[str, Any]] = field(default_factory=list)
+    estimated_impact: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -159,7 +159,7 @@ class K8sVulnerability:
     image: str
     package: str
     version: str
-    fixed_version: str | None = None
+    fixed_version: Optional[str] = None
     description: str = ""
     namespace: str = ""
     pod_name: str = ""
@@ -177,8 +177,8 @@ class K8sDeployment:
     creation_time: datetime
     last_updated: datetime
     strategy: str = "RollingUpdate"
-    labels: dict[str, str] = field(default_factory=dict)
-    annotations: dict[str, str] = field(default_factory=dict)
+    labels: Dict[str, str] = field(default_factory=dict)
+    annotations: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -190,9 +190,9 @@ class K8sLogAnalysis:
     container: str
     error_count: int
     warning_count: int
-    critical_errors: list[str] = field(default_factory=list)
-    patterns: list[dict[str, Any]] = field(default_factory=list)
-    time_range: dict[str, str] = field(default_factory=dict)
+    critical_errors: List[str] = field(default_factory=list)
+    patterns: List[Dict[str, Any]] = field(default_factory=list)
+    time_range: Dict[str, str] = field(default_factory=dict)
 
 
 def create_k8s_agent_response(
@@ -200,12 +200,12 @@ def create_k8s_agent_response(
     status: str = "success",
     task_type: K8sTaskType = K8sTaskType.OPERATIONS,
     summary: str = "",
-    data: dict[str, Any] | None = None,
-    k8s_context: K8sContext | None = None,
-    recommendations: list[str] | None = None,
-    actions: list[dict[str, Any]] | None = None,
-    metrics: list[K8sMetric] | None = None,
-    resources_affected: list[dict[str, str]] | None = None,
+    data: Optional[Dict[str, Any]] = None,
+    k8s_context: Optional[K8sContext] = None,
+    recommendations: Optional[List[str]] = None,
+    actions: Optional[List[Dict[str, Any]]] = None,
+    metrics: Optional[List[K8sMetric]] = None,
+    resources_affected: Optional[List[Dict[str, str]]] = None,
 ) -> K8sAgentResponse:
     """K8s 에이전트 응답 생성 유틸리티."""
     return K8sAgentResponse(
@@ -349,57 +349,61 @@ K8S_DOMAIN_KEYWORDS = {
         "standard",
         "CIS",
         "NSA",
+        "MITRE",
         "PCI-DSS",
         "SOC2",
-        "NIST",
-        "ISO",
-        "준수",
-        "conform",
+        "GDPR",
+        "HIPAA",
         "감사",
         "audit",
-        "검증",
-        "validation",
+        "인증서",
+        "certificate",
+        "준수",
+        "adherence",
     ],
     K8sTaskType.VULNERABILITY_MANAGEMENT: [
         # 취약점 관리 전용
+        "CVE",
         "취약점",
         "vulnerability",
-        "CVE",
         "패치",
         "patch",
         "업데이트",
         "update",
-        "보안홀",
-        "security hole",
-        "익스플로잇",
-        "exploit",
-        "스캔",
-        "scan",
-        "위험도",
-        "risk level",
+        "보안패치",
+        "security patch",
+        "CVSS",
+        "스코어",
+        "score",
         "심각도",
         "severity",
+        "위험도",
+        "risk level",
+        "스캔",
+        "scan",
+        "검색",
+        "search",
     ],
     K8sTaskType.POLICY_MANAGEMENT: [
         # 정책 관리 전용
         "정책",
         "policy",
+        "규칙",
+        "rule",
+        "PSP",
+        "Pod Security Policy",
+        "네트워크 정책",
+        "network policy",
         "RBAC",
-        "권한",
-        "permission",
         "역할",
         "role",
-        "네트워크정책",
-        "networkpolicy",
-        "보안정책",
-        "security policy",
-        "접근제어",
-        "access control",
-        "인증",
-        "authentication",
-        "인가",
-        "authorization",
-        "배포정책",
-        "deployment policy",
+        "권한",
+        "permission",
+        "바인딩",
+        "binding",
+        "서비스계정",
+        "service account",
+        "클러스터 역할",
+        "cluster role",
     ],
 }

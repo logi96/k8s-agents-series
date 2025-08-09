@@ -12,13 +12,13 @@ from typing import Any, Dict, List, Optional
 
 from ..shared.cluster_state_models import ClusterState
 from ..shared.evaluation_models import K8sPlan, PlanType
-from ..shared.pee_cycle_manager import PEECycleManager
+from ..shared.pee_cycle_manager_v2 import PEECycleManagerV2
 from .cost_optimizer import CostOptimizer, CostAnalysisResult, CostSavingOpportunity
 from .performance_analyzer import PerformanceAnalyzer, PerformanceAnalysisResult, PerformanceIssue
 from .scaling_manager import ScalingManager, ScalingRecommendation, ScalingAction
 
 
-class OpsAgentPEEManager(PEECycleManager):
+class OpsAgentPEEManager(PEECycleManagerV2):
     """OpsAgent PEE Cycle Manager - TeamA Critical Path Implementation.
     
     지능형 운영 및 성능 관리를 위한 PEE 사이클 구현:

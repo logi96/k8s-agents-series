@@ -54,10 +54,16 @@ class ResourceUsage:
     """Resource usage metrics."""
     cpu_usage_percent: float
     memory_usage_percent: float
-    cpu_request: str
-    cpu_limit: str
-    memory_request: str
-    memory_limit: str
+    storage_usage_percent: float = 0.0
+    network_rx_bytes: int = 0
+    network_tx_bytes: int = 0
+    cpu_cores: float = 0.0
+    memory_gb: float = 0.0
+    storage_gb: float = 0.0
+    cpu_request: str = ""
+    cpu_limit: str = ""
+    memory_request: str = ""
+    memory_limit: str = ""
     storage_usage: Optional[str] = None
 
 
@@ -66,15 +72,15 @@ class NodeInfo:
     """Kubernetes node information."""
     name: str
     status: NodeStatus
-    version: str
-    os_image: str
-    container_runtime: str
-    cpu_capacity: str
-    memory_capacity: str
-    storage_capacity: str
-    cpu_allocatable: str
-    memory_allocatable: str
-    storage_allocatable: str
+    version: str = ""
+    os_image: str = ""
+    container_runtime: str = ""
+    cpu_capacity: str = ""
+    memory_capacity: str = ""
+    storage_capacity: str = ""
+    cpu_allocatable: str = ""
+    memory_allocatable: str = ""
+    storage_allocatable: str = ""
     resource_usage: Optional[ResourceUsage] = None
     conditions: List[Dict[str, Any]] = field(default_factory=list)
     labels: Dict[str, str] = field(default_factory=dict)
@@ -87,11 +93,13 @@ class PodInfo:
     name: str
     namespace: str
     phase: PodPhase
-    node_name: Optional[str]
+    node_name: Optional[str] = None
     resource_usage: Optional[ResourceUsage] = None
     restart_count: int = 0
     age: str = ""
     labels: Dict[str, str] = field(default_factory=dict)
+    annotations: Dict[str, str] = field(default_factory=dict)
+    conditions: List[Dict[str, Any]] = field(default_factory=list)
     owner_kind: Optional[str] = None
     owner_name: Optional[str] = None
     containers: List[Dict[str, Any]] = field(default_factory=list)
@@ -101,8 +109,8 @@ class PodInfo:
 class NamespaceInfo:
     """Kubernetes namespace information."""
     name: str
-    status: str
-    age: str
+    status: str = ""
+    age: str = ""
     labels: Dict[str, str] = field(default_factory=dict)
     resource_quota: Optional[Dict[str, Any]] = None
     pod_count: int = 0
@@ -114,8 +122,8 @@ class MetricData:
     """Prometheus metric data."""
     metric_name: str
     value: Union[float, int]
-    unit: str
-    timestamp: datetime
+    unit: str = ""
+    timestamp: datetime = field(default_factory=datetime.now)
     labels: Dict[str, str] = field(default_factory=dict)
 
 
@@ -207,8 +215,9 @@ class ClusterState:
     This is the core data structure used by agents in the PEE cycle
     for making informed decisions based on real-time cluster state.
     """
+    cluster_id: str
     timestamp: datetime
-    collection_duration_ms: float
+    collection_duration_ms: float = 0.0
     
     # Node and Pod Information (from kubernetes-mcp-server)
     nodes: List[NodeInfo] = field(default_factory=list)
@@ -242,10 +251,34 @@ class ClusterState:
     deployments: List[DeploymentInfo] = field(default_factory=list)
     failed_deployments: List[str] = field(default_factory=list)
     
+    # Additional cluster alerts and events
+    alerts: List[Dict[str, Any]] = field(default_factory=list)
+    events: List[Dict[str, Any]] = field(default_factory=list)
+    
     # Collection Metadata
     successful_mcp_clients: List[str] = field(default_factory=list)
     failed_mcp_clients: List[str] = field(default_factory=list)
     partial_data_warning: bool = False
+    
+    def is_healthy(self) -> bool:
+        """Check if cluster is in a healthy state."""
+        # Check for critical issues
+        if self.critical_security_issues:
+            return False
+        if self.failed_deployments:
+            return False
+        
+        # Check node health
+        not_ready_nodes = [node for node in self.nodes if node.status != NodeStatus.READY]
+        if len(not_ready_nodes) > 0:
+            return False
+        
+        # Check pod health
+        failed_pods = [pod for pod in self.pods if pod.phase == PodPhase.FAILED]
+        if len(failed_pods) > 2:  # Allow some failed pods
+            return False
+        
+        return True
     
     def get_critical_issues(self) -> List[str]:
         """Get all critical issues across the cluster."""
@@ -300,74 +333,35 @@ class ClusterState:
         # Pod pressure
         for pod in self.pods:
             if pod.resource_usage:
-                if pod.resource_usage.cpu_usage_percent > 90:
+                if pod.resource_usage.cpu_usage_percent > 80:
                     pressure_points["high_cpu_pods"].append(f"{pod.namespace}/{pod.name}")
-                if pod.resource_usage.memory_usage_percent > 90:
+                if pod.resource_usage.memory_usage_percent > 80:
                     pressure_points["high_memory_pods"].append(f"{pod.namespace}/{pod.name}")
         
         return pressure_points
     
-    def get_optimization_opportunities(self) -> Dict[str, Any]:
-        """Identify cost optimization opportunities."""
-        opportunities = {
-            "overprovisioned_pods": [],
-            "idle_nodes": [],
-            "underutilized_namespaces": [],
-            "potential_savings": 0.0
-        }
-        
-        # Overprovisioned pods (low usage but high requests)
-        for pod in self.pods:
-            if pod.resource_usage:
-                if (pod.resource_usage.cpu_usage_percent < 20 and 
-                    pod.resource_usage.memory_usage_percent < 20):
-                    opportunities["overprovisioned_pods"].append(f"{pod.namespace}/{pod.name}")
-        
-        # Idle nodes (very low utilization)
-        for node in self.nodes:
-            if node.resource_usage:
-                if (node.resource_usage.cpu_usage_percent < 10 and 
-                    node.resource_usage.memory_usage_percent < 10):
-                    opportunities["idle_nodes"].append(node.name)
-        
-        return opportunities
-    
-    def is_healthy(self) -> bool:
-        """Check if the cluster is in a healthy state."""
-        # Check for critical issues
-        if len(self.get_critical_issues()) > 0:
-            return False
-        
-        # Check node health
-        ready_nodes = sum(1 for node in self.nodes if node.status == NodeStatus.READY)
-        if ready_nodes < len(self.nodes) * 0.8:  # At least 80% nodes should be ready
-            return False
-        
-        # Check overall health score if available
-        if self.cluster_health and self.cluster_health.cluster_status != "healthy":
-            return False
-        
-        return True
-    
-    def get_summary(self) -> Dict[str, Any]:
+    def get_cluster_summary(self) -> Dict[str, Any]:
         """Get a summary of the cluster state."""
         return {
             "timestamp": self.timestamp.isoformat(),
-            "collection_time_ms": self.collection_duration_ms,
-            "nodes_total": len(self.nodes),
-            "nodes_ready": sum(1 for node in self.nodes if node.status == NodeStatus.READY),
-            "pods_total": len(self.pods),
-            "pods_running": sum(1 for pod in self.pods if pod.phase == PodPhase.RUNNING),
-            "pods_failed": sum(1 for pod in self.pods if pod.phase == PodPhase.FAILED),
-            "namespaces_total": len(self.namespaces),
-            "cluster_cpu_usage": f"{self.cluster_cpu_usage:.1f}%",
-            "cluster_memory_usage": f"{self.cluster_memory_usage:.1f}%",
-            "security_score": f"{self.overall_security_score:.1f}",
-            "critical_issues_count": len(self.get_critical_issues()),
-            "deployments_total": len(self.deployments),
-            "failed_deployments_count": len(self.failed_deployments),
-            "is_healthy": self.is_healthy(),
-            "mcp_clients_successful": len(self.successful_mcp_clients),
-            "mcp_clients_failed": len(self.failed_mcp_clients),
-            "has_partial_data": self.partial_data_warning
+            "collection_duration_ms": self.collection_duration_ms,
+            "healthy": self.is_healthy(),
+            "nodes": {
+                "total": len(self.nodes),
+                "ready": len([n for n in self.nodes if n.status == NodeStatus.READY]),
+                "not_ready": len([n for n in self.nodes if n.status != NodeStatus.READY])
+            },
+            "pods": {
+                "total": len(self.pods),
+                "running": len([p for p in self.pods if p.phase == PodPhase.RUNNING]),
+                "pending": len([p for p in self.pods if p.phase == PodPhase.PENDING]),
+                "failed": len([p for p in self.pods if p.phase == PodPhase.FAILED])
+            },
+            "namespaces": len(self.namespaces),
+            "security_score": self.overall_security_score,
+            "critical_issues": len(self.get_critical_issues()),
+            "mcp_clients": {
+                "successful": len(self.successful_mcp_clients),
+                "failed": len(self.failed_mcp_clients)
+            }
         }

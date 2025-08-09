@@ -12,19 +12,19 @@ from typing import Any, Dict, List, Optional
 
 from ..shared.cluster_state_models import ClusterState
 from ..shared.evaluation_models import K8sPlan, PlanType
-from ..shared.pee_cycle_manager import PEECycleManager
-from ...mcp_wrappers.kubescape_mcp.client import (
+from ..shared.pee_cycle_manager_v2 import PEECycleManagerV2
+from mcp_wrappers.kubescape_mcp.client import (
     KubescapeMCPClient, 
     KubescapeScanResult,
     KubescapeComplianceResult,
     KubescapeVulnerabilityResult
 )
-from .vulnerability_scanner import VulnerabilityScanner, VulnerabilityAnalysisResult, VulnerabilityFinding
+from .vulnerability_scanner import VulnerabilityScanner, VulnerabilityScanResult, VulnerabilityFinding
 from .compliance_checker import ComplianceChecker, ComplianceAnalysisResult, ComplianceViolation
 from .policy_manager import PolicyManager, PolicyAnalysisResult, PolicyViolation
 
 
-class SecurityAgentPEEManager(PEECycleManager):
+class SecurityAgentPEEManager(PEECycleManagerV2):
     """SecurityAgent PEE Cycle Manager - TeamB Implementation.
     
     지능형 보안 및 컴플라이언스 관리를 위한 PEE 사이클 구현:

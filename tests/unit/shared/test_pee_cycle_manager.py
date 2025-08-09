@@ -10,11 +10,11 @@ from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
 from agents.shared.pee_cycle_manager import (
-    PEECycleManager,
     PEEPhase,
     ExecutionStatus,
     PEECycleState
 )
+from agents.shared.pee_cycle_manager_v2 import PEECycleManagerV2 as PEECycleManager
 from agents.shared.cluster_state_models import ClusterState, NodeInfo, PodInfo, NamespaceInfo, PodPhase, NodeStatus
 from agents.shared.evaluation_models import K8sPlan, PlanType, EvaluationResult, ApprovalStatus, RiskLevel
 
@@ -24,6 +24,7 @@ from agents.shared.evaluation_models import K8sPlan, PlanType, EvaluationResult,
 def mock_cluster_state():
     """Create mock cluster state for testing."""
     return ClusterState(
+        cluster_id="test-cluster",
         timestamp=datetime.now(),
         collection_duration_ms=100.0,
         nodes=[
@@ -498,6 +499,7 @@ class TestPEECycleManagerIntegration:
         
         # Create a minimal cluster state
         cluster_state = ClusterState(
+            cluster_id="test-pee-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=100.0,
             nodes=[NodeInfo(
@@ -558,6 +560,7 @@ class TestPEECycleManagerIntegration:
         ]
         
         cluster_state = ClusterState(
+            cluster_id="test-verification-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=100.0,
             nodes=[NodeInfo(
@@ -606,6 +609,7 @@ class TestPEECycleManagerIntegration:
         ]
         
         cluster_state = ClusterState(
+            cluster_id="test-failure-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=100.0,
             nodes=[],

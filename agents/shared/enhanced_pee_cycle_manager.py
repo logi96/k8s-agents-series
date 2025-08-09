@@ -15,8 +15,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 import uuid
 
-from .pee_cycle_manager import (
-    PEECycleManager, 
+from .pee_cycle_manager_v2 import (
+    PEECycleManagerV2 as PEECycleManager, 
     PEECycleState, 
     PEEPhase, 
     ExecutionStatus

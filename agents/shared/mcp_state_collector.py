@@ -164,6 +164,7 @@ class MCPStateCollector:
     async def _collect_parallel_data(self) -> ClusterState:
         """Collect data from all MCP servers in parallel."""
         cluster_state = ClusterState(
+            cluster_id="default-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=0.0
         )
@@ -663,6 +664,7 @@ class MCPStateCollector:
     def _create_error_cluster_state(self, error_message: str, timestamp: datetime) -> ClusterState:
         """Create minimal cluster state with error information."""
         return ClusterState(
+            cluster_id="error-cluster",
             timestamp=timestamp,
             collection_duration_ms=0.0,
             failed_mcp_clients=["all"],

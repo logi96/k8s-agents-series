@@ -14,17 +14,19 @@ from typing import Any, Dict, Optional
 
 # MCP 클라이언트들 임포트 (절대 import로 수정)
 from agents.shared.mcp_client import KubernetesMCPClient, KomMCPClient
+from agents.shared.victoriametrics_mcp_client import VictoriaMetricsMCPClient
 from mcp_wrappers.kubescape_mcp.client import KubescapeMCPClient
 
 logger = logging.getLogger(__name__)
 
 
 class EnhancedMCPClientManager:
-    """Enhanced MCP 클라이언트 매니저 (3개 서버 완전 지원)
+    """Enhanced MCP 클라이언트 매니저 (4개 서버 완전 지원)
     
     - kubernetes-mcp-server (Node.js v2.7.0): 21개 kubectl 도구
     - kom-mcp-server (Go v0.0.1): 50개 DevOps 도구  
     - kubescape-mcp-server (v1.0.0): 보안 스캔 및 컴플라이언스
+    - victoriametrics-mcp-server (v1.0.0): 시계열 메트릭 및 성능 분석
     """
 
     def __init__(self) -> None:
@@ -35,6 +37,7 @@ class EnhancedMCPClientManager:
         self.kubernetes_client = KubernetesMCPClient()
         self.kom_client = KomMCPClient()
         self.kubescape_client = KubescapeMCPClient()
+        self.victoriametrics_client = VictoriaMetricsMCPClient()
         
         # 헬스 모니터 (lazy initialization)
         self.health_monitor = None
@@ -44,13 +47,14 @@ class EnhancedMCPClientManager:
         
         # 클라이언트 우선순위 (Critical Path 기준)
         self.client_priority = {
-            "kubernetes-mcp": "CRITICAL",    # TeamA, TeamC 블로킹
-            "kom-mcp": "HIGH",               # TeamA 성능 최적화
-            "kubescape-mcp": "HIGH"          # TeamB 보안 스캔
+            "kubernetes-mcp": "CRITICAL",      # TeamA, TeamC 블로킹
+            "kom-mcp": "HIGH",                 # TeamA 성능 최적화
+            "kubescape-mcp": "HIGH",           # TeamB 보안 스캔
+            "victoriametrics-mcp": "HIGH"      # 시계열 메트릭 분석
         }
 
     async def initialize(self) -> bool:
-        """MCP 클라이언트들 초기화 (모든 3개 서버 지원)."""
+        """MCP 클라이언트들 초기화 (모든 4개 서버 지원)."""
         try:
             self.logger.info("Initializing enhanced MCP client manager...")
             
@@ -59,13 +63,15 @@ class EnhancedMCPClientManager:
             
             # 1. Kubernetes MCP (CRITICAL - 필수)
             try:
-                k8s_result = await self.kubernetes_client.test_connection()
-                initialization_results["kubernetes-mcp"] = {
-                    "status": k8s_result.get("status"),
-                    "details": k8s_result,
-                    "priority": "CRITICAL"
-                }
-                self.logger.info(f"Kubernetes MCP initialized: {k8s_result.get('status')}")
+                # async context manager 사용
+                async with self.kubernetes_client:
+                    k8s_result = await self.kubernetes_client.test_connection()
+                    initialization_results["kubernetes-mcp"] = {
+                        "status": k8s_result.get("status"),
+                        "details": k8s_result,
+                        "priority": "CRITICAL"
+                    }
+                    self.logger.info(f"Kubernetes MCP initialized: {k8s_result.get('status')}")
             except Exception as e:
                 initialization_results["kubernetes-mcp"] = {
                     "status": "failed",
@@ -76,13 +82,15 @@ class EnhancedMCPClientManager:
             
             # 2. kom MCP (HIGH priority)
             try:
-                kom_result = await self.kom_client.test_connection()
-                initialization_results["kom-mcp"] = {
-                    "status": kom_result.get("status"),
-                    "details": kom_result,
-                    "priority": "HIGH"
-                }
-                self.logger.info(f"kom MCP initialized: {kom_result.get('status')} - {kom_result.get('tools_count', 0)} tools")
+                # async context manager 사용
+                async with self.kom_client:
+                    kom_result = await self.kom_client.test_connection()
+                    initialization_results["kom-mcp"] = {
+                        "status": kom_result.get("status"),
+                        "details": kom_result,
+                        "priority": "HIGH"
+                    }
+                    self.logger.info(f"kom MCP initialized: {kom_result.get('status')} - {kom_result.get('tools_count', 0)} tools")
             except Exception as e:
                 initialization_results["kom-mcp"] = {
                     "status": "failed",
@@ -91,7 +99,7 @@ class EnhancedMCPClientManager:
                 }
                 self.logger.warning(f"kom MCP initialization failed: {str(e)}")
             
-            # 3. Kubescape MCP (HIGH priority) - 새로 추가
+            # 3. Kubescape MCP (HIGH priority)
             try:
                 # async context manager 사용
                 async with self.kubescape_client:
@@ -109,6 +117,25 @@ class EnhancedMCPClientManager:
                     "priority": "HIGH"
                 }
                 self.logger.warning(f"Kubescape MCP initialization failed: {str(e)}")
+            
+            # 4. VictoriaMetrics MCP (HIGH priority) - 새로 추가
+            try:
+                # async context manager 사용
+                async with self.victoriametrics_client:
+                    vm_result = await self.victoriametrics_client.test_connection()
+                    initialization_results["victoriametrics-mcp"] = {
+                        "status": vm_result.get("status"),
+                        "details": vm_result,
+                        "priority": "HIGH"
+                    }
+                    self.logger.info(f"VictoriaMetrics MCP initialized: {vm_result.get('status')} - {vm_result.get('available_tools', 0)} tools")
+            except Exception as e:
+                initialization_results["victoriametrics-mcp"] = {
+                    "status": "failed", 
+                    "error": str(e),
+                    "priority": "HIGH"
+                }
+                self.logger.warning(f"VictoriaMetrics MCP initialization failed: {str(e)}")
 
             # 초기화 성공 조건 판단
             kubernetes_ok = initialization_results["kubernetes-mcp"]["status"] in ["connected", "healthy"]
@@ -181,13 +208,19 @@ class EnhancedMCPClientManager:
         return self.kom_client
     
     def get_kubescape_client(self) -> KubescapeMCPClient:
-        """Kubescape MCP 클라이언트 반환 (새로 추가)."""
+        """Kubescape MCP 클라이언트 반환."""
         if not self._initialized:
             raise Exception("Enhanced MCP client manager not initialized")
         return self.kubescape_client
+    
+    def get_victoriametrics_client(self) -> VictoriaMetricsMCPClient:
+        """VictoriaMetrics MCP 클라이언트 반환."""
+        if not self._initialized:
+            raise Exception("Enhanced MCP client manager not initialized")
+        return self.victoriametrics_client
 
     async def health_check(self) -> Dict[str, Any]:
-        """전체 MCP 클라이언트 헬스체크 (3개 서버 완전 지원)."""
+        """전체 MCP 클라이언트 헬스체크 (4개 서버 완전 지원)."""
         if not self._initialized:
             return {
                 "status": "not_initialized",
@@ -200,7 +233,8 @@ class EnhancedMCPClientManager:
             health_tasks = {
                 "kubernetes-mcp": self._check_client_health(self.kubernetes_client, "kubernetes-mcp"),
                 "kom-mcp": self._check_client_health(self.kom_client, "kom-mcp"),
-                "kubescape-mcp": self._check_kubescape_health()
+                "kubescape-mcp": self._check_kubescape_health(),
+                "victoriametrics-mcp": self._check_victoriametrics_health()
             }
             
             results = await asyncio.gather(*health_tasks.values(), return_exceptions=True)
@@ -262,21 +296,23 @@ class EnhancedMCPClientManager:
             }
 
     async def _check_client_health(self, client: Any, client_name: str) -> Dict[str, Any]:
-        """개별 클라이언트 헬스체크"""
+        """개별 클라이언트 헬스체크 (Context Manager 패턴 사용)"""
         start_time = datetime.now()
         
         try:
-            if hasattr(client, 'health_check'):
-                result = await client.health_check()
-            elif hasattr(client, 'test_connection'):
-                result = await client.test_connection()
-            else:
-                return {
-                    "status": "unsupported",
-                    "error": "No health check method available",
-                    "priority": self.client_priority.get(client_name, "UNKNOWN"),
-                    "response_time_ms": 0
-                }
+            # Context Manager를 사용하여 클라이언트 헬스체크
+            async with client:
+                if hasattr(client, 'health_check'):
+                    result = await client.health_check()
+                elif hasattr(client, 'test_connection'):
+                    result = await client.test_connection()
+                else:
+                    return {
+                        "status": "unsupported",
+                        "error": "No health check method available",
+                        "priority": self.client_priority.get(client_name, "UNKNOWN"),
+                        "response_time_ms": 0
+                    }
             
             response_time = (datetime.now() - start_time).total_seconds() * 1000
             
@@ -303,6 +339,32 @@ class EnhancedMCPClientManager:
         try:
             async with self.kubescape_client:
                 result = await self.kubescape_client.health_check()
+                
+            response_time = (datetime.now() - start_time).total_seconds() * 1000
+            
+            return {
+                "status": result.get("status", "unknown"),
+                "details": result,
+                "priority": "HIGH",
+                "response_time_ms": response_time
+            }
+            
+        except Exception as e:
+            response_time = (datetime.now() - start_time).total_seconds() * 1000
+            return {
+                "status": "failed",
+                "error": str(e),
+                "priority": "HIGH",
+                "response_time_ms": response_time
+            }
+    
+    async def _check_victoriametrics_health(self) -> Dict[str, Any]:
+        """VictoriaMetrics MCP 클라이언트 헬스체크 (특별 처리)"""
+        start_time = datetime.now()
+        
+        try:
+            async with self.victoriametrics_client:
+                result = await self.victoriametrics_client.health_check()
                 
             response_time = (datetime.now() - start_time).total_seconds() * 1000
             
@@ -379,6 +441,19 @@ class EnhancedMCPClientManager:
                     "Framework support (4 frameworks)"
                 ],
                 "priority": "HIGH"
+            },
+            "victoriametrics-mcp": {
+                "version": "v1.0.0",
+                "type": "time_series_metrics",
+                "tools_count": 7,
+                "key_features": [
+                    "Time-series metrics collection",
+                    "Performance trend analysis", 
+                    "AI-powered anomaly detection",
+                    "Query optimization (3x faster)",
+                    "Alerting rules management"
+                ],
+                "priority": "HIGH"
             }
         }
         
@@ -413,6 +488,10 @@ class EnhancedMCPClientManager:
             # Kubescape 세션 정리
             if hasattr(self.kubescape_client, 'session') and self.kubescape_client.session:
                 await self.kubescape_client.session.close()
+            
+            # VictoriaMetrics 세션 정리
+            if hasattr(self.victoriametrics_client, 'session') and self.victoriametrics_client.session:
+                await self.victoriametrics_client.session.close()
             
             self._initialized = False
             self.logger.info("Enhanced MCP client manager shutdown completed")

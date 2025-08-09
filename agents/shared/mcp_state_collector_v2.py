@@ -144,6 +144,7 @@ class EnhancedMCPStateCollector:
     async def _collect_real_data_parallel(self) -> ClusterState:
         """Collect real data from all MCP servers in parallel using Enhanced Context Manager."""
         cluster_state = ClusterState(
+            cluster_id="enhanced-mcp-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=0.0
         )
@@ -438,23 +439,27 @@ class EnhancedMCPStateCollector:
                     }
                 }
                 
-                # Execute queries in parallel
-                cpu_task = session.post(vm_mcp_url, json=cpu_query, headers=headers)
-                memory_task = session.post(vm_mcp_url, json=memory_query, headers=headers)
-                
-                async with cpu_task as cpu_resp, memory_task as memory_resp:
-                    if cpu_resp.status == 200 and memory_resp.status == 200:
+                # Execute queries sequentially to avoid context manager issues
+                async with session.post(vm_mcp_url, json=cpu_query, headers=headers) as cpu_resp:
+                    if cpu_resp.status == 200:
                         cpu_data = await cpu_resp.json()
+                    else:
+                        raise Exception(f"CPU query failed: {cpu_resp.status}")
+                
+                async with session.post(vm_mcp_url, json=memory_query, headers=headers) as memory_resp:
+                    if memory_resp.status == 200:
                         memory_data = await memory_resp.json()
+                    else:
+                        raise Exception(f"Memory query failed: {memory_resp.status}")
+                
+                # Extract real metric values
+                cpu_result = self._extract_mcp_result(cpu_data)
+                memory_result = self._extract_mcp_result(memory_data)
+                
+                cpu_value = self._extract_metric_value(cpu_result, 45.2)  # Default fallback
+                memory_value = self._extract_metric_value(memory_result, 67.8)
                         
-                        # Extract real metric values
-                        cpu_result = self._extract_mcp_result(cpu_data)
-                        memory_result = self._extract_mcp_result(memory_data)
-                        
-                        cpu_value = self._extract_metric_value(cpu_result, 45.2)  # Default fallback
-                        memory_value = self._extract_metric_value(memory_result, 67.8)
-                        
-                        return {
+                return {
                             "time_series_metrics": [
                                 {
                                     "metric_name": "cluster_cpu_utilization",
@@ -480,9 +485,6 @@ class EnhancedMCPStateCollector:
                             },
                             "_integration_status": "success"
                         }
-                    else:
-                        raise Exception(f"VM query failed - CPU: {cpu_resp.status}, Memory: {memory_resp.status}")
-                        
         except ImportError:
             raise Exception("aiohttp not available for VictoriaMetrics MCP client")
         except Exception as e:
@@ -588,7 +590,7 @@ class EnhancedMCPStateCollector:
         # Merge time-series metrics
         for ts_metric in data.get("time_series_metrics", []):
             metric_data = MetricData(
-                name=ts_metric.get("metric_name"),
+                metric_name=ts_metric.get("metric_name"),
                 value=ts_metric.get("value"),
                 unit=ts_metric.get("unit"),
                 timestamp=ts_metric.get("timestamp"),
@@ -654,6 +656,7 @@ class EnhancedMCPStateCollector:
     def _create_error_cluster_state(self, error_message: str, timestamp: datetime) -> ClusterState:
         """Create minimal cluster state with error information."""
         return ClusterState(
+            cluster_id="error-cluster",
             timestamp=timestamp,
             collection_duration_ms=0.0,
             failed_mcp_clients=["all"],
@@ -743,3 +746,12 @@ async def get_enhanced_state_collector() -> EnhancedMCPStateCollector:
         _enhanced_state_collector = EnhancedMCPStateCollector()
     
     return _enhanced_state_collector
+
+
+async def get_state_collector_v2() -> EnhancedMCPStateCollector:
+    """Legacy alias for get_enhanced_state_collector for backward compatibility.
+    
+    This function exists to maintain compatibility with existing imports.
+    It simply returns the same enhanced state collector instance.
+    """
+    return await get_enhanced_state_collector()

@@ -25,7 +25,7 @@ from .k8s_models import (
     k8s_task_to_base_task,
 )
 from .orchestrator import BaseAgent
-from .pee_cycle_manager import PEECycleManager, PEECycleState
+from .pee_cycle_manager_v2 import PEECycleManagerV2 as PEECycleManager, PEECycleState
 
 
 class K8sBaseAgent(BaseAgent):
@@ -54,6 +54,8 @@ class K8sBaseAgent(BaseAgent):
 
         # PEE Cycle Manager - Core intelligence engine
         self.pee_manager = PEECycleManager(agent_name=name)
+        # 하위 호환성을 위한 alias (orchestrator_patterns.py 지원)
+        self.pee_cycle_manager = self.pee_manager
         self.pee_initialized = False
 
         # 메트릭 수집 (enhanced)

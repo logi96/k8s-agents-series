@@ -61,6 +61,7 @@ class TestFlashLLMEvaluator:
     def mock_cluster_state(self):
         """Create mock cluster state."""
         return ClusterState(
+            cluster_id="test-evaluator-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=100.0,
             nodes=[

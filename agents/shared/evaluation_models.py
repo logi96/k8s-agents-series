@@ -61,6 +61,7 @@ class PlanType(Enum):
     TROUBLESHOOTING = "troubleshooting"
     LOG_ANALYSIS = "log_analysis"
     GENERAL = "general"
+    OPERATIONS = "operations"  # Added: Used by OpsAgent fallback plans
 
 
 @dataclass

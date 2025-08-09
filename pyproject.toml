@@ -34,6 +34,8 @@ dependencies = [
     # Async Support
     "aioredis>=2.0.0",
     "aiohttp>=3.12.15",
+    # AI & Data Processing
+    "numpy>=1.24.0",
     # Testing (needed for CLI functionality)
     "pytest>=8.4.1",
     "pytest-asyncio>=0.23.0",
@@ -82,29 +84,8 @@ k8s-ops-api = "interfaces.api.main:start_server"
 requires = ["hatchling>=1.21.0"]
 build-backend = "hatchling.build"
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-python_files = "test_*.py"
-python_classes = "Test*"
-python_functions = "test_*"
-addopts = [
-    "--cov=agents",
-    "--cov=interfaces", 
-    "--cov=mcp_wrappers",
-    "--cov-report=term-missing",
-    "--cov-report=html:htmlcov",
-    "--cov-fail-under=80",
-    "--strict-markers",
-    "--strict-config",
-    "--verbose"
-]
-markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests",
-    "cli: marks tests for CLI functionality",
-    "api: marks tests for API functionality"
-]
+# REMOVED [tool.pytest.ini_options] section to eliminate conflicts with pytest.ini
+# All pytest configuration is now handled by pytest.ini
 
 [tool.black]
 line-length = 88

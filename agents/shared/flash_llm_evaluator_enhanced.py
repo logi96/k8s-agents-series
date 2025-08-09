@@ -18,12 +18,9 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 from dataclasses import dataclass, field
 
-from .flash_llm_evaluator import (
-    FlashLLMEvaluator, 
-    LLMProvider, 
-    ProviderHealth, 
-    ProviderStatus
-)
+from .flash_llm_evaluator import FlashLLMEvaluator
+from .evaluation_models import LLMProvider
+from .provider_health import ProviderHealth, ProviderStatus
 from .evaluation_models import (
     EvaluationResult, 
     K8sPlan, 

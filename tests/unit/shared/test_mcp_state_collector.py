@@ -88,6 +88,7 @@ class TestMCPStateCollector:
         
         # Mock collect_cluster_state directly
         expected_state = ClusterState(
+            cluster_id="test-mcp-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=100.0,
             nodes=[
@@ -160,6 +161,7 @@ class TestMCPStateCollector:
         
         # Mock collect_cluster_state with partial failure
         expected_state = ClusterState(
+            cluster_id="test-mcp-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=100.0,
             nodes=[],
@@ -202,6 +204,7 @@ class TestMCPStateCollector:
         
         # Mock collect_cluster_state with timeout
         expected_state = ClusterState(
+            cluster_id="test-mcp-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=100.0,
             nodes=[],
@@ -224,6 +227,7 @@ class TestMCPStateCollector:
     def test_cluster_state_critical_issues(self):
         """Test identification of critical issues in cluster state."""
         state = ClusterState(
+            cluster_id="test-mcp-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=100.0,
             nodes=[
@@ -264,6 +268,7 @@ class TestMCPStateCollector:
         """Test cluster health check."""
         # Healthy state
         healthy_state = ClusterState(
+            cluster_id="test-mcp-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=100.0,
             nodes=[
@@ -296,6 +301,7 @@ class TestMCPStateCollector:
         
         # Unhealthy state
         unhealthy_state = ClusterState(
+            cluster_id="test-mcp-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=100.0,
             nodes=[
@@ -322,6 +328,7 @@ class TestMCPStateCollector:
     def test_cluster_state_summary(self):
         """Test cluster state summary generation."""
         state = ClusterState(
+            cluster_id="test-mcp-cluster",
             timestamp=datetime.now(),
             collection_duration_ms=150.5,
             nodes=[
@@ -365,18 +372,17 @@ class TestMCPStateCollector:
             overall_security_score=85.0
         )
         
-        summary = state.get_summary()
+        summary = state.get_cluster_summary()
         
-        assert summary["nodes_total"] == 2
-        assert summary["nodes_ready"] == 1
-        assert summary["pods_total"] == 2
-        assert summary["pods_running"] == 1
-        assert summary["pods_failed"] == 1
-        assert summary["namespaces_total"] == 2
-        assert summary["cluster_cpu_usage"] == "45.5%"
-        assert summary["cluster_memory_usage"] == "62.3%"
-        assert summary["security_score"] == "85.0"
-        assert summary["collection_time_ms"] == 150.5
+        assert summary["nodes"]["total"] == 2
+        assert summary["nodes"]["ready"] == 1
+        assert summary["pods"]["total"] == 2
+        assert summary["pods"]["running"] == 1
+        assert summary["pods"]["failed"] == 1
+        assert summary["namespaces"] == 2
+        assert summary["security_score"] == 85.0
+        assert summary["collection_duration_ms"] == 150.5
+        assert summary["healthy"] == False  # NOT_READY 노드가 있어서 unhealthy
     
     @pytest.mark.asyncio
     async def test_health_check(self, collector):

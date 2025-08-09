@@ -24,6 +24,7 @@ from .mcp_errors import (
     get_error_classifier,
 )
 from .kom_mcp_client import KomMCPClient
+from .victoriametrics_mcp_client import VictoriaMetricsMCPClient
 
 
 class KubernetesMCPClient:
@@ -811,37 +812,76 @@ class MCPClientManager:
     """MCP 클라이언트 매니저.
 
     여러 MCP 클라이언트를 관리하고 K8s 에이전트들에게 통합된 인터페이스를 제공합니다.
+    4개 MCP 서버 완전 연결: Kubernetes, Kubescape, kom, VictoriaMetrics
     """
 
     def __init__(self) -> None:
-        """Initialize MCP client manager."""
+        """Initialize MCP client manager with all 4 MCP servers."""
         self.logger = logging.getLogger(__name__)
         self.kubernetes_client = KubernetesMCPClient()
         self.kom_client = KomMCPClient()
+        self.victoriametrics_client = VictoriaMetricsMCPClient()
         self._initialized = False
 
     async def initialize(self) -> bool:
-        """MCP 클라이언트 초기화."""
+        """MCP 클라이언트 초기화 - Context Manager 패턴 적용.
+        
+        4/4 MCP 서버 연결 시도:
+        - Kubernetes MCP (필수)
+        - kom MCP (선택적) 
+        - VictoriaMetrics MCP (선택적)
+        - Kubescape MCP (추후 추가)
+        """
         try:
-            # Kubernetes MCP 클라이언트 연결 테스트
-            k8s_result = await self.kubernetes_client.test_connection()
+            success_count = 0
+            total_clients = 3  # Kubernetes, kom, VictoriaMetrics
+            
+            # Kubernetes MCP 클라이언트 연결 테스트 (필수)
+            k8s_result = None
+            try:
+                async with self.kubernetes_client as k8s_client:
+                    k8s_result = await k8s_client.test_connection()
+                if k8s_result["status"] == "connected":
+                    success_count += 1
+            except Exception as e:
+                self.logger.error(f"Kubernetes MCP client initialization failed (required): {str(e)}")
+                k8s_result = {"status": "failed", "error": str(e)}
             
             # kom MCP 클라이언트 연결 테스트 (선택적)
             kom_result = None
             try:
                 kom_result = await self.kom_client.test_connection()
+                if kom_result.get("status") == "connected":
+                    success_count += 1
             except Exception as e:
                 self.logger.warning(f"kom MCP client initialization failed (optional): {str(e)}")
                 kom_result = {"status": "failed", "error": str(e)}
 
-            # Kubernetes는 필수, kom은 선택적
-            if k8s_result["status"] == "connected":
-                self.logger.info(f"MCP clients initialized - K8s: {k8s_result['status']}, kom: {kom_result['status'] if kom_result else 'not tested'}")
+            # VictoriaMetrics MCP 클라이언트 연결 테스트 (선택적)
+            vm_result = None
+            try:
+                async with self.victoriametrics_client as vm_client:
+                    vm_result = await vm_client.test_connection()
+                if vm_result.get("status") == "connected":
+                    success_count += 1
+            except Exception as e:
+                self.logger.warning(f"VictoriaMetrics MCP client initialization failed (optional): {str(e)}")
+                vm_result = {"status": "failed", "error": str(e)}
+
+            # Kubernetes는 필수, 나머지는 선택적
+            if k8s_result and k8s_result["status"] == "connected":
+                connection_rate = f"{success_count}/{total_clients}"
+                self.logger.info(
+                    f"MCP clients initialized ({connection_rate}) - "
+                    f"K8s: {k8s_result['status']}, "
+                    f"kom: {kom_result['status'] if kom_result else 'not tested'}, "
+                    f"VictoriaMetrics: {vm_result['status'] if vm_result else 'not tested'}"
+                )
                 self._initialized = True
                 return True
             else:
                 self.logger.error(
-                    f"MCP initialization failed - Kubernetes MCP server is required: {k8s_result.get('error')}"
+                    f"MCP initialization failed - Kubernetes MCP server is required: {k8s_result.get('error') if k8s_result else 'unknown error'}"
                 )
                 return False
 
@@ -864,28 +904,63 @@ class MCPClientManager:
         if not self._initialized:
             raise MCPClientError("MCP client manager not initialized")
         return self.kom_client
+    
+    def get_victoriametrics_client(self) -> VictoriaMetricsMCPClient:
+        """VictoriaMetrics MCP 클라이언트 반환."""
+        if not self._initialized:
+            raise MCPClientError("MCP client manager not initialized")
+        return self.victoriametrics_client
 
     async def health_check(self) -> dict[str, Any]:
-        """전체 MCP 클라이언트 헬스체크."""
+        """전체 MCP 클라이언트 헬스체크 - 4개 서버 상태 확인."""
         try:
-            k8s_health = await self.kubernetes_client.test_connection()
+            clients_health = {}
+            healthy_count = 0
+            total_count = 3  # Kubernetes, kom, VictoriaMetrics
+            
+            # Kubernetes 헬스체크
+            try:
+                async with self.kubernetes_client as k8s_client:
+                    k8s_health = await k8s_client.test_connection()
+                clients_health["kubernetes"] = k8s_health
+                if k8s_health.get("status") == "connected":
+                    healthy_count += 1
+            except Exception as e:
+                clients_health["kubernetes"] = {"status": "failed", "error": str(e)}
             
             # kom 헬스체크 (선택적)
-            kom_health = None
             try:
                 kom_health = await self.kom_client.test_connection()
+                clients_health["kom"] = kom_health
+                if kom_health.get("status") == "connected":
+                    healthy_count += 1
             except Exception as e:
-                kom_health = {"status": "failed", "error": str(e)}
+                clients_health["kom"] = {"status": "failed", "error": str(e)}
 
-            overall_status = "healthy" if k8s_health["status"] == "connected" else "unhealthy"
+            # VictoriaMetrics 헬스체크 (선택적)
+            try:
+                async with self.victoriametrics_client as vm_client:
+                    vm_health = await vm_client.health_check()
+                clients_health["victoriametrics"] = vm_health
+                if vm_health.get("status") in ["connected", "healthy"]:
+                    healthy_count += 1
+            except Exception as e:
+                clients_health["victoriametrics"] = {"status": "failed", "error": str(e)}
+
+            # 전체 상태 결정 - Kubernetes가 연결되어 있으면 healthy
+            kubernetes_ok = clients_health.get("kubernetes", {}).get("status") == "connected"
+            overall_status = "healthy" if kubernetes_ok else "unhealthy"
             
             result = {
                 "status": overall_status,
-                "clients": {
-                    "kubernetes": k8s_health,
-                    "kom": kom_health
-                },
+                "connection_rate": f"{healthy_count}/{total_count} ({healthy_count/total_count*100:.0f}%)",
+                "clients": clients_health,
                 "initialized": self._initialized,
+                "summary": {
+                    "total_clients": total_count,
+                    "healthy_clients": healthy_count,
+                    "connection_percentage": round(healthy_count/total_count*100, 1)
+                }
             }
             
             return result

@@ -12,18 +12,18 @@ from typing import Any, Dict, List, Optional
 
 from ..shared.cluster_state_models import ClusterState
 from ..shared.evaluation_models import K8sPlan, PlanType
-from ..shared.pee_cycle_manager import PEECycleManager
-from ...mcp_wrappers.kom_mcp.client import (
+from ..shared.pee_cycle_manager_v2 import PEECycleManagerV2
+from mcp_wrappers.kom_mcp.client import (
     KomMCPClient, 
     KOMCommandResult,
     KOMClusterInfo,
     KOMResourceInfo
 )
-from .gitops_manager import GitOpsManager, DeploymentPlan, GitOpsAnalysisResult, DeploymentStrategy
-from .rollback_manager import RollbackManager, RollbackPlan, RollbackAnalysisResult, RollbackStrategy
+from .gitops_manager import GitOpsManager, DeploymentStrategy
+from .rollback_manager import RollbackManager, RollbackStrategy
 
 
-class DeploymentAgentPEEManager(PEECycleManager):
+class DeploymentAgentPEEManager(PEECycleManagerV2):
     """DeploymentAgent PEE Cycle Manager - TeamC Implementation.
     
     지능형 배포 및 GitOps 관리를 위한 PEE 사이클 구현:
