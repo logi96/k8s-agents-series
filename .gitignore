@@ -98,6 +98,9 @@ CLAUDE_*.md
 *_VERIFICATION_*.md
 *_TEST_*.md
 
+# Serena cache files (large pkl files)
+.serena/cache/
+
 # Prevent root-level test files (use tests/ directory instead)
 # Root-level test*.py files create project structure confusion
 # All tests should be organized in tests/ with proper team structure
