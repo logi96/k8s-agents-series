@@ -131,6 +131,14 @@ ehthumbs.db
 Thumbs.db
 
 # ------------------------------------------------------------
+# Third-party MCP servers (built locally)
+# ------------------------------------------------------------
+third-party/kom/
+third-party/kubescope_mcp/kubescape*
+third-party/mcp-server-kubernetes/
+third-party/mcp-victoriametrics/
+
+# ------------------------------------------------------------
 # Keep Essential Project Files
 # ------------------------------------------------------------
 !CLAUDE.md
