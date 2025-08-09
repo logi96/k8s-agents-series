@@ -1,0 +1,190 @@
+name: 'Setup K8s MCP Test Environment'
+description: 'Sets up Kubernetes cluster and MCP testing environment'
+
+inputs:
+  cluster-type:
+    description: 'Cluster type (kind or minikube)'
+    required: false
+    default: 'kind'
+  kubernetes-version:
+    description: 'Kubernetes version'
+    required: false
+    default: 'v1.28.0'
+  cluster-name:
+    description: 'Cluster name'
+    required: false
+    default: 'mcp-integration-test'
+  install-kubescape:
+    description: 'Install kubescape CLI'
+    required: false
+    default: 'true'
+
+outputs:
+  cluster-ready:
+    description: 'Whether cluster is ready'
+    value: ${{ steps.validate.outputs.ready }}
+  kubeconfig-path:
+    description: 'Path to kubeconfig file'
+    value: ${{ steps.setup-cluster.outputs.kubeconfig }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install tools
+      shell: bash
+      run: |
+        # Install kubectl
+        curl -LO "https://dl.k8s.io/release/${{ inputs.kubernetes-version }}/bin/linux/amd64/kubectl"
+        chmod +x kubectl
+        sudo mv kubectl /usr/local/bin/
+        
+        # Install kind or minikube
+        if [ "${{ inputs.cluster-type }}" = "kind" ]; then
+          curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.20.0/kind-linux-amd64
+          chmod +x ./kind
+          sudo mv ./kind /usr/local/bin/
+        else
+          curl -Lo minikube https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64
+          chmod +x minikube
+          sudo mv minikube /usr/local/bin/
+        fi
+        
+        # Install jq for JSON processing
+        sudo apt-get update && sudo apt-get install -y jq
+
+    - name: Install kubescape
+      if: inputs.install-kubescape == 'true'
+      shell: bash
+      run: |
+        curl -s https://raw.githubusercontent.com/kubescape/kubescape/master/install.sh | /bin/bash
+        echo "$HOME/.kubescape/bin" >> $GITHUB_PATH
+
+    - name: Setup cluster
+      id: setup-cluster
+      shell: bash
+      run: |
+        export CLUSTER_NAME="${{ inputs.cluster-name }}"
+        export K8S_VERSION="${{ inputs.kubernetes-version }}"
+        
+        if [ "${{ inputs.cluster-type }}" = "kind" ]; then
+          # Create kind cluster
+          cat > kind-config.yaml << EOF
+        kind: Cluster
+        apiVersion: kind.x-k8s.io/v1alpha4
+        name: $CLUSTER_NAME
+        nodes:
+        - role: control-plane
+          kubeadmConfigPatches:
+          - |
+            kind: InitConfiguration
+            nodeRegistration:
+              kubeletExtraArgs:
+                node-labels: "ingress-ready=true"
+        - role: worker
+        EOF
+          
+          kind create cluster --name "$CLUSTER_NAME" --config kind-config.yaml --image "kindest/node:$K8S_VERSION"
+          kind export kubeconfig --name "$CLUSTER_NAME"
+          echo "kubeconfig=$HOME/.kube/config" >> $GITHUB_OUTPUT
+          
+        else
+          # Create minikube cluster
+          minikube start --profile="$CLUSTER_NAME" \
+            --kubernetes-version="$K8S_VERSION" \
+            --driver=docker \
+            --nodes=2 \
+            --cpus=2 \
+            --memory=4096
+          
+          kubectl config use-context "$CLUSTER_NAME"
+          echo "kubeconfig=$HOME/.kube/config" >> $GITHUB_OUTPUT
+        fi
+
+    - name: Create test workloads
+      shell: bash
+      run: |
+        # Create test namespace
+        kubectl create namespace kubescape-test --dry-run=client -o yaml | kubectl apply -f -
+        
+        # Deploy vulnerable test workloads
+        cat << 'EOF' | kubectl apply -f -
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: vulnerable-app
+          namespace: kubescape-test
+        spec:
+          replicas: 2
+          selector:
+            matchLabels:
+              app: vulnerable-test
+          template:
+            metadata:
+              labels:
+                app: vulnerable-test
+            spec:
+              containers:
+              - name: vulnerable-container
+                image: nginx:1.19
+                ports:
+                - containerPort: 80
+                securityContext:
+                  runAsUser: 0
+                  allowPrivilegeEscalation: true
+        ---
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: privileged-pod
+          namespace: kubescape-test
+        spec:
+          containers:
+          - name: privileged-container
+            image: alpine:3.15
+            command: ["sleep", "3600"]
+            securityContext:
+              privileged: true
+              runAsUser: 0
+        EOF
+        
+        # Wait for deployments
+        kubectl rollout status deployment/vulnerable-app -n kubescape-test --timeout=120s
+
+    - name: Install metrics-server
+      shell: bash
+      run: |
+        kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+        
+        # Patch for local testing
+        kubectl patch -n kube-system deployment metrics-server --type='json' \
+          -p='[{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"}]'
+
+    - name: Validate environment
+      id: validate
+      shell: bash
+      run: |
+        # Wait for cluster to be ready
+        timeout=300
+        while [ $timeout -gt 0 ]; do
+          if kubectl cluster-info > /dev/null 2>&1; then
+            echo "ready=true" >> $GITHUB_OUTPUT
+            break
+          fi
+          sleep 5
+          timeout=$((timeout - 5))
+        done
+        
+        if [ $timeout -le 0 ]; then
+          echo "ready=false" >> $GITHUB_OUTPUT
+          exit 1
+        fi
+        
+        # Display cluster info
+        kubectl cluster-info
+        kubectl get nodes -o wide
+        kubectl get pods -n kubescape-test
+        
+        # Test kubescape if installed
+        if [ "${{ inputs.install-kubescape }}" = "true" ]; then
+          kubescape version || echo "Kubescape version check failed"
+        fi

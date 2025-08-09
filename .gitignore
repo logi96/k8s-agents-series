@@ -131,12 +131,17 @@ ehthumbs.db
 Thumbs.db
 
 # ------------------------------------------------------------
-# Third-party MCP servers (built locally)
+# Third-party MCP servers (exclude external open source)
 # ------------------------------------------------------------
+# Exclude external open source projects
 third-party/kom/
-third-party/kubescope_mcp/kubescape*
+third-party/kubescope_mcp/kubescape/
 third-party/mcp-server-kubernetes/
 third-party/mcp-victoriametrics/
+
+# Keep our MCP wrapper and configuration files
+!third-party/kubescope_mcp/kubescape-mcp-server/
+!third-party/*.md
 
 # ------------------------------------------------------------
 # Keep Essential Project Files

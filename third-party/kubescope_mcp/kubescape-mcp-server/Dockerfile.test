@@ -1,0 +1,84 @@
+# Multi-stage Docker build for K8s MCP Integration Testing
+# Phase 2 Week 2 Day 6-7: Docker-based Test Automation
+
+FROM golang:1.21-alpine AS kubescape-builder
+
+# Install build dependencies
+RUN apk add --no-cache git curl bash
+
+WORKDIR /build
+
+# Copy kubescape MCP server source
+COPY main.go go.mod ./
+RUN go mod tidy
+RUN go build -o kubescape-mcp-server main.go
+
+# Install kubescape CLI
+RUN curl -s https://raw.githubusercontent.com/kubescape/kubescape/master/install.sh | /bin/bash
+RUN cp /root/.kubescape/bin/kubescape /usr/local/bin/
+
+FROM node:18-alpine AS node-builder
+
+# Install kubernetes-mcp-server dependencies if available
+WORKDIR /mcp-kubernetes
+# This would be populated if we had access to the kubernetes-mcp-server source
+
+FROM python:3.11-alpine AS test-runner
+
+# Install system dependencies
+RUN apk add --no-cache \
+    bash \
+    curl \
+    git \
+    docker-cli \
+    kubectl \
+    jq \
+    ca-certificates
+
+# Install kind for cluster setup
+RUN curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.20.0/kind-linux-amd64 && \
+    chmod +x ./kind && \
+    mv ./kind /usr/local/bin/
+
+# Install Python test dependencies
+RUN pip install --no-cache-dir \
+    asyncio \
+    aiohttp \
+    pytest \
+    pytest-asyncio \
+    pytest-timeout \
+    pytest-xdist \
+    coverage \
+    statistics
+
+# Create test workspace
+WORKDIR /test
+
+# Copy MCP server binaries from builder stages
+COPY --from=kubescape-builder /build/kubescape-mcp-server ./
+COPY --from=kubescape-builder /usr/local/bin/kubescape /usr/local/bin/
+
+# Copy test files
+COPY test-mcp-integration.py ./
+COPY setup-test-cluster.sh ./
+COPY run-integration-tests.sh ./
+COPY docker-compose.test.yml ./
+
+# Make scripts executable
+RUN chmod +x *.sh *.py
+
+# Set environment variables
+ENV PYTHONUNBUFFERED=1
+ENV TEST_TIMEOUT=600
+ENV MAX_CONCURRENT_TESTS=2
+ENV KUBECONFIG=/test/.kube/config
+
+# Create directories
+RUN mkdir -p /test/.kube /test/reports /test/logs
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD kubectl cluster-info || exit 1
+
+# Default command
+CMD ["./run-integration-tests.sh"]

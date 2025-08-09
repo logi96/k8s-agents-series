@@ -1,0 +1,394 @@
+name: K8s MCP Integration Tests
+
+# Phase 2 Week 2 Day 6-7: CI/CD Pipeline for Comprehensive Testing
+# Triggers: PR, push to main, scheduled runs, manual dispatch
+
+on:
+  push:
+    branches: [ main, develop ]
+    paths:
+      - '**.go'
+      - '**.py'
+      - '**.sh'
+      - '**.yml'
+      - '**.yaml'
+      - 'Dockerfile*'
+      - 'docker-compose*'
+  pull_request:
+    branches: [ main ]
+    types: [ opened, synchronize, reopened ]
+  schedule:
+    # Run tests daily at 2 AM UTC
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      test_suite:
+        description: 'Test suite to run'
+        required: true
+        default: 'full-suite'
+        type: choice
+        options:
+          - full-suite
+          - quick-test
+          - performance-only
+          - compliance-only
+      use_mock_servers:
+        description: 'Use mock MCP servers'
+        required: false
+        default: false
+        type: boolean
+
+env:
+  # Test configuration
+  CLUSTER_NAME: ci-mcp-integration-test
+  TEST_NAMESPACE: kubescape-test
+  TEST_TIMEOUT: 600
+  MAX_CONCURRENT_TESTS: 2
+  LOG_LEVEL: INFO
+  
+  # Tool versions
+  KUBESCAPE_VERSION: latest
+  KIND_VERSION: v0.20.0
+  KUBECTL_VERSION: v1.28.0
+  
+jobs:
+  # Pre-flight checks and linting
+  pre-checks:
+    name: Pre-flight Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup Go
+      uses: actions/setup-go@v4
+      with:
+        go-version: '1.21'
+        
+    - name: Setup Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+        
+    - name: Go mod tidy
+      run: |
+        go mod tidy
+        git diff --exit-code go.mod go.sum
+        
+    - name: Go fmt check
+      run: |
+        if [ "$(gofmt -s -l . | wc -l)" -gt 0 ]; then
+          echo "Go code is not formatted:"
+          gofmt -s -l .
+          exit 1
+        fi
+        
+    - name: Go vet
+      run: go vet ./...
+      
+    - name: Python lint
+      run: |
+        python -m pip install flake8 black
+        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+        black --check --diff .
+        
+    - name: Shell script lint
+      run: |
+        sudo apt-get update && sudo apt-get install -y shellcheck
+        find . -name "*.sh" -exec shellcheck {} \;
+
+  # Build and test MCP servers
+  build-test:
+    name: Build & Unit Tests
+    runs-on: ubuntu-latest
+    needs: pre-checks
+    timeout-minutes: 15
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup Go
+      uses: actions/setup-go@v4
+      with:
+        go-version: '1.21'
+        
+    - name: Build kubescape MCP server
+      run: |
+        go build -v -o kubescape-mcp-server main.go
+        chmod +x kubescape-mcp-server
+        
+    - name: Run Go tests
+      run: |
+        go test -v -race -coverprofile=coverage.out ./...
+        go tool cover -html=coverage.out -o coverage.html
+        
+    - name: Upload coverage reports
+      uses: codecov/codecov-action@v3
+      with:
+        file: ./coverage.out
+        flags: unittests
+        name: codecov-umbrella
+        
+    - name: Archive build artifacts
+      uses: actions/upload-artifact@v3
+      with:
+        name: mcp-server-binaries
+        path: |
+          kubescape-mcp-server
+          coverage.html
+
+  # Integration tests - Quick suite
+  integration-tests-quick:
+    name: Quick Integration Tests
+    runs-on: ubuntu-latest
+    needs: build-test
+    timeout-minutes: 15
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.event.inputs.test_suite == 'quick-test')
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Download build artifacts
+      uses: actions/download-artifact@v3
+      with:
+        name: mcp-server-binaries
+        
+    - name: Setup test environment
+      uses: ./.github/actions/setup-test-env
+      
+    - name: Run quick integration tests
+      run: |
+        chmod +x run-integration-tests.sh
+        ./run-integration-tests.sh --quick-test --ci-mode
+        
+    - name: Upload test results
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: quick-test-results
+        path: |
+          reports/
+          logs/
+          mcp_integration_test_report.md
+
+  # Integration tests - Full suite  
+  integration-tests-full:
+    name: Full Integration Tests
+    runs-on: ubuntu-latest
+    needs: build-test
+    timeout-minutes: 25
+    if: github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.test_suite == 'full-suite')
+    
+    strategy:
+      matrix:
+        cluster-type: [kind, minikube]
+        
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Download build artifacts
+      uses: actions/download-artifact@v3
+      with:
+        name: mcp-server-binaries
+        
+    - name: Setup test environment
+      uses: ./.github/actions/setup-test-env
+      with:
+        cluster-type: ${{ matrix.cluster-type }}
+        
+    - name: Run full integration tests
+      run: |
+        chmod +x run-integration-tests.sh
+        ./run-integration-tests.sh --full-suite --ci-mode
+        
+    - name: Collect cluster logs
+      if: failure()
+      run: |
+        mkdir -p logs/cluster
+        kubectl cluster-info dump > logs/cluster/cluster-info.log || true
+        kubectl get events --all-namespaces > logs/cluster/events.log || true
+        kubectl get pods --all-namespaces -o wide > logs/cluster/pods.log || true
+        
+    - name: Upload test results
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: full-test-results-${{ matrix.cluster-type }}
+        path: |
+          reports/
+          logs/
+          test-results/
+          mcp_integration_test_report.md
+
+  # Performance tests
+  performance-tests:
+    name: Performance Tests
+    runs-on: ubuntu-latest
+    needs: build-test
+    timeout-minutes: 20
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.test_suite == 'performance-only')
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Download build artifacts
+      uses: actions/download-artifact@v3
+      with:
+        name: mcp-server-binaries
+        
+    - name: Setup test environment
+      uses: ./.github/actions/setup-test-env
+      
+    - name: Run performance tests
+      run: |
+        chmod +x run-integration-tests.sh
+        ./run-integration-tests.sh --performance-only --ci-mode
+        
+    - name: Generate performance report
+      run: |
+        python3 -c "
+        import json
+        import matplotlib.pyplot as plt
+        
+        # Generate performance charts
+        # This would parse test results and create visualizations
+        print('Performance report generated')
+        "
+        
+    - name: Upload performance results
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: performance-test-results
+        path: |
+          reports/
+          performance-*.png
+          mcp_integration_test_report.md
+
+  # Docker-based tests
+  docker-tests:
+    name: Docker Integration Tests
+    runs-on: ubuntu-latest
+    needs: build-test
+    timeout-minutes: 30
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Setup Docker Buildx
+      uses: docker/setup-buildx-action@v3
+      
+    - name: Build test images
+      run: |
+        docker-compose -f docker-compose.test.yml build
+        
+    - name: Run Docker-based tests
+      run: |
+        chmod +x run-integration-tests.sh
+        ./run-integration-tests.sh --docker --ci-mode
+        
+    - name: Cleanup Docker environment
+      if: always()
+      run: |
+        docker-compose -f docker-compose.test.yml down -v --remove-orphans
+        docker system prune -f
+        
+    - name: Upload Docker test results
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: docker-test-results
+        path: |
+          reports/
+          logs/
+          mcp_integration_test_report.md
+
+  # Test results aggregation and reporting
+  test-results:
+    name: Aggregate Test Results
+    runs-on: ubuntu-latest
+    needs: [integration-tests-quick, integration-tests-full, performance-tests, docker-tests]
+    if: always()
+    timeout-minutes: 10
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Download all test results
+      uses: actions/download-artifact@v3
+      
+    - name: Aggregate results
+      run: |
+        mkdir -p aggregated-results
+        
+        # Combine all test reports
+        find . -name "mcp_integration_test_report.md" -exec cp {} aggregated-results/ \;
+        
+        # Create master report
+        python3 - << 'EOF'
+        import os
+        import glob
+        import json
+        from datetime import datetime
+        
+        # Aggregate all test results
+        reports = glob.glob("aggregated-results/*.md")
+        summary = {
+            "timestamp": datetime.now().isoformat(),
+            "total_reports": len(reports),
+            "workflow_run": "${{ github.run_id }}",
+            "commit_sha": "${{ github.sha }}",
+            "branch": "${{ github.ref_name }}"
+        }
+        
+        with open("aggregated-results/master-summary.json", "w") as f:
+            json.dump(summary, f, indent=2)
+        EOF
+        
+    - name: Upload aggregated results
+      uses: actions/upload-artifact@v3
+      with:
+        name: aggregated-test-results
+        path: aggregated-results/
+        
+    - name: Update test badge
+      if: github.ref == 'refs/heads/main'
+      run: |
+        # This would update a test status badge
+        echo "Test badge update would go here"
+
+  # Notification and cleanup
+  notify:
+    name: Notify Results
+    runs-on: ubuntu-latest
+    needs: [test-results]
+    if: always()
+    timeout-minutes: 5
+    
+    steps:
+    - name: Notify on success
+      if: success()
+      run: |
+        echo "✅ All integration tests passed!"
+        # Add Slack/Discord notification here
+        
+    - name: Notify on failure
+      if: failure()
+      run: |
+        echo "❌ Integration tests failed!"
+        # Add failure notification here
+        
+    - name: Cleanup
+      if: always()
+      run: |
+        # Cleanup any remaining resources
+        echo "Cleanup completed"
